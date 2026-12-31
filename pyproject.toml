@@ -1,0 +1,23 @@
+[project]
+name = "liveledger"
+version = "0.1.0"
+description = "True profit per card and per show for Whatnot sellers"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "platformdirs>=4",
+    "PySide6-Essentials>=6.8",
+    "PyYAML>=6",
+    "rapidfuzz>=3.9",
+    "sqlmodel>=0.0.22",
+]
+
+[dependency-groups]
+dev = ["hypothesis>=6", "pyinstaller>=6.10", "pytest>=8", "pytest-qt>=4.4"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+qt_api = "pyside6"

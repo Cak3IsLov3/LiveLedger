@@ -1,0 +1,46 @@
+# Fee profiles. Rates are data: change them here, the app has no rates in its code.
+#
+# Checked 2026-12-31 through search results that quote Whatnot's fee page. Whatnot blocks automated
+# reading, so CHECK THESE YOURSELF before you rely on a floor price:
+# https://help.whatnot.com/hc/en-us/articles/4847069165965
+#
+# New rate or sales tier? Add an entry with the same name and a later valid_from. Older shows keep
+# the older rates.
+# vat_pct: VAT Whatnot adds to its fees. Use 0 if you are not charged it or can reclaim it.
+# commission_cap: no commission on the part of the price above this amount.
+
+- name: EU cards (NL VAT)
+  region: EU
+  category: Trading cards
+  tier: standard
+  currency: EUR
+  commission_pct: 6.67
+  processing_pct: 2.42
+  fixed_fee: 0.25
+  vat_pct: 21
+  commission_cap: 1500
+  valid_from: 2026-01-14
+
+- name: EU cards (DE VAT)
+  region: EU
+  category: Trading cards
+  tier: standard
+  currency: EUR
+  commission_pct: 6.67
+  processing_pct: 2.42
+  fixed_fee: 0.25
+  vat_pct: 19
+  commission_cap: 1500
+  valid_from: 2026-01-14
+
+- name: US cards
+  region: US
+  category: Trading cards
+  tier: standard
+  currency: USD
+  commission_pct: 8
+  processing_pct: 2.9
+  fixed_fee: 0.30
+  vat_pct: 0
+  commission_cap: 1500
+  valid_from: 2026-01-14

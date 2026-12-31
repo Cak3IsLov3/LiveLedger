@@ -1,0 +1,84 @@
+"""Start the app. --self-test runs the demo data through the whole app in a temporary folder."""
+
+import argparse
+import logging
+import os
+import sys
+import tempfile
+from datetime import date
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from platformdirs import user_data_path
+from PySide6.QtCore import QLockFile
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from .core.importer import CARD_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
+from .data.store import Store
+from .ui.main_window import MainWindow
+
+DEMO = Path(__file__).parent / "demo"
+
+
+def set_up_logging(folder: Path) -> None:
+    handler = RotatingFileHandler(folder / "liveledger.log", maxBytes=500_000, backupCount=3, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(message)s")
+
+
+def report_crash(kind, error, trace) -> None:
+    logging.error("Unexpected error", exc_info=(kind, error, trace))
+    QMessageBox.critical(None, "LiveLedger", f"Something went wrong: {error}\n\nDetails are in liveledger.log.")
+
+
+def self_test(folder: Path) -> None:
+    store = Store(folder)
+    try:
+        headers, rows = read_csv((DEMO / "inventory.csv").read_bytes())
+        added, errors = store.import_cards(rows, guess_mapping(headers, CARD_FIELDS))
+        assert (added, errors) == (6, []), errors
+        headers, rows = read_csv((DEMO / "livestream_report.csv").read_bytes())
+        result = store.import_report(rows, guess_mapping(headers, REPORT_FIELDS), "Self-test", date(2026, 11, 14))
+        assert (result.matched, result.review) == (4, 1), result
+        window = MainWindow(store)
+        window.show()
+        QApplication.processEvents()
+        assert window.report.totals["Profit"].text() == "€59.71", window.report.totals["Profit"].text()
+        window.close()
+    finally:
+        store.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="LiveLedger")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--data-dir", type=Path, default=None)
+    args = parser.parse_args()
+
+    if args.self_test:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        app = QApplication(sys.argv[:1])
+        with tempfile.TemporaryDirectory() as folder:
+            self_test(Path(folder))
+        return 0
+
+    app = QApplication(sys.argv[:1])
+    folder = args.data_dir or user_data_path("LiveLedger", appauthor=False)
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(folder / "liveledger.lock"))
+    lock.setStaleLockTime(0)  # a lock is stale only when its process is gone, however long it runs
+    if not lock.tryLock(100):
+        QMessageBox.information(None, "LiveLedger", "LiveLedger is already open.")
+        return 0
+    set_up_logging(folder)
+    sys.excepthook = report_crash
+    try:
+        store = Store(folder)
+        window = MainWindow(store)
+    except Exception as error:
+        logging.exception("Could not start")
+        QMessageBox.critical(None, "LiveLedger", f"LiveLedger could not start: {error}\n\nYour data is in {folder}")
+        return 1
+    window.show()
+    code = app.exec()
+    store.close()
+    return code

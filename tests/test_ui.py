@@ -1,0 +1,100 @@
+from datetime import date
+from decimal import Decimal as D
+
+import pytest
+from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+from liveledger.app import DEMO, self_test
+from liveledger.core.importer import CARD_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
+from liveledger.data.store import Store
+from liveledger.ui.inventory import CardDialog
+from liveledger.ui.main_window import MainWindow
+from liveledger.ui.sales import ReportDialog
+
+
+@pytest.fixture
+def window(qtbot, tmp_path, monkeypatch):
+    for box in ("information", "warning", "critical"):
+        monkeypatch.setattr(QMessageBox, box, lambda *args: messages.append(args[2]))
+    messages = []
+    store = Store(tmp_path)
+    headers, rows = read_csv((DEMO / "inventory.csv").read_bytes())
+    store.import_cards(rows, guess_mapping(headers, CARD_FIELDS))
+    window = MainWindow(store)
+    window.messages, window.store = messages, store
+    qtbot.addWidget(window)
+    yield window
+    store.close()
+
+
+def import_demo(window, monkeypatch, path=DEMO / "livestream_report.csv"):
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(path), ""))
+    monkeypatch.setattr(ReportDialog, "exec", lambda self: self.day.setDate(date(2026, 11, 14)) or True)
+    window.sales.import_report()
+
+
+def test_self_test(qapp, tmp_path):
+    self_test(tmp_path)
+
+
+def test_import_review_and_report(window, monkeypatch):
+    import_demo(window, monkeypatch)
+    assert "Sales matched: 4. Need review: 1." in window.messages[-1]
+    sales = window.sales
+    sales.only_review.setChecked(True)
+    assert sales.table.rowCount() == 1
+    sales.table.selectRow(0)
+    assert sales.card_box.currentText().startswith("LL-0002")
+    sales.actions[0].click()
+    assert sales.table.rowCount() == 0
+    assert window.report.totals["Profit"].text() == "€69.91"  # 59.71 + 35.20 - 25.00
+    assert not window.report.notes.isVisibleTo(window.report)
+
+
+def test_drift_warning_is_shown(window, monkeypatch, tmp_path):
+    path = tmp_path / "cheap.csv"
+    path.write_text("title,price,buyer paid,fees\nCard,100,103.50,8.17\n")
+    import_demo(window, monkeypatch, path)
+    assert "about 4.00%" in window.report.notes.text()
+
+
+def test_add_card_and_refuse_bad_input(window):
+    dialog = CardDialog(window, window.store)
+    dialog.inputs["name"].setText("New card")
+    dialog.cost.setText("abc")
+    dialog.accept()
+    assert "Cost" in window.messages[-1] and dialog.result() == 0
+    dialog.cost.setText("1.234,50")
+    dialog.accept()
+    assert dialog.result() == 1
+    assert window.store.cards()[-1].cost == D("1234.50")
+
+
+def test_editing_keeps_the_status(window, monkeypatch):
+    import_demo(window, monkeypatch)
+    card = window.store.cards()[0]
+    dialog = CardDialog(window, window.store, card)
+    dialog.inputs["location"].setText("Shelf")
+    dialog.accept()
+    after = window.store.cards()[0]
+    assert (after.location, after.status, after.item_id) == ("Shelf", "sold", "LL-0001")
+
+
+def test_search_hides_other_cards(window):
+    table = window.inventory.table
+    window.inventory.search.setText("psa 9")
+    assert [table.item(r, 0).text() for r in range(table.rowCount()) if not table.isRowHidden(r)] == ["LL-0001"]
+
+
+def test_settings_change_the_floor_price(window):
+    before = window.store.floor(window.store.cards()[0])
+    window.settings.inputs["margin_pct"].setText("30")
+    window.settings.save()
+    assert window.store.floor(window.store.cards()[0]) > before
+
+
+def test_broken_fee_file_keeps_the_old_rates(window):
+    window.store.fee_file.write_text("- name: x")
+    window.settings.reload_fees()
+    assert "not valid" in window.messages[-1]
+    assert len(window.store.profiles) == 3

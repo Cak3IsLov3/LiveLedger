@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.hypothesis/
+build/
+dist/
+*.db
+*.db.bak-*
+*.log
+# Real Whatnot reports hold buyer data: never commit them.
+/reports/
