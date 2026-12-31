@@ -1,9 +1,12 @@
+import json
+import socket
 from datetime import date
 from decimal import Decimal as D
 
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+from websockets.sync.client import connect
 
 from liveledger.app import DEMO, self_test
 from liveledger.core.importer import CARD_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
@@ -175,3 +178,43 @@ def test_payouts_tab(window, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
     tab.delete()
     assert "No ledger yet" in tab.status.text()
+
+
+def test_overlay_follows_the_settings_and_the_show(window):
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    settings = window.settings
+    settings.overlay.setChecked(True)
+    settings.inputs["overlay_port"].setText("80")
+    settings.save()
+    assert "1024" in window.messages[-1] and window._overlay is None
+    settings.inputs["overlay_port"].setText(str(port))
+    settings.save()
+    assert window._overlay.running and f":{port}/" in settings.overlay_help.text()
+
+    lineups = window._lineups
+    lineups.create("Friday")
+    lineups.add(1, [1, 2])
+    lineups.start(1)
+    window.refresh()
+    origin = f"http://127.0.0.1:{port}"
+    with connect(f"ws://127.0.0.1:{port}/ws", origin=origin, proxy=None) as client:
+        assert json.loads(client.recv(timeout=5))["current"].endswith("PSA 9")
+        window.live.no_sale()
+        assert json.loads(client.recv(timeout=5))["current"].endswith("PSA 8")
+
+    settings.overlay.setChecked(False)
+    settings.save()
+    assert window._overlay is None
+
+
+def test_taken_overlay_port_gives_a_message(window):
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        window.settings.overlay.setChecked(True)
+        window.settings.inputs["overlay_port"].setText(str(taken.getsockname()[1]))
+        window.settings.save()
+    assert any("another port" in str(message) for message in window.messages)
+    assert window._overlay is None

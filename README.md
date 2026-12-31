@@ -18,8 +18,7 @@ Not made by or connected to Whatnot. It never logs in to Whatnot and never autom
 - **Show report**: revenue, fees, cost, profit per card and category, profit per hour, and how much of your lineup sold.
 - **Fee check**: warns when the real fees no longer fit your fee profile, and shows the rate it sees.
 - **Payout check**: import Whatnot's ledger and see per order whether the booked amount is what you expected.
-
-Planned: an OBS overlay.
+- **OBS overlay**: shows the current card, the next cards and a goal bar in your stream.
 
 ## Use it
 
@@ -34,6 +33,15 @@ Planned: an OBS overlay.
 
 Import each show from one kind of report. The livestream report and the weekly orders report can write the same
 sale differently, and then it would count twice.
+
+### Overlay in OBS
+
+Only for shows you stream through OBS. Turn it on in **Settings**, then add a Browser source in OBS with the address shown
+there and the width and height of your canvas. Portrait and landscape use their own layout. Start LiveLedger before OBS,
+or refresh the source. Change the look in `overlay.css` (**Open overlay style**).
+
+The overlay runs on `127.0.0.1`, so other devices cannot reach it, and other websites in your browser are refused.
+Viewers never see your cost, floor price or profit, only how full the goal bar is.
 
 ## Fees
 
@@ -51,7 +59,7 @@ automatically, so check it yourself first. Known gaps:
 
 ## Your data
 
-Everything stays on your PC in `%LOCALAPPDATA%\LiveLedger`: `liveledger.db`, `fees.yaml` and `liveledger.log`. Before an
+Everything stays on your PC in `%LOCALAPPDATA%\LiveLedger`: `liveledger.db`, `fees.yaml`, `overlay.css` and `liveledger.log`. Before an
 update changes the database, a copy is saved next to it (`liveledger.db.bak-v…`).
 
 From a report it stores the order ID, title, SKU, amounts, time and buyer username. From a ledger it stores the order ID, date, type, amount and message, but not the message of a tip. It never
@@ -71,5 +79,6 @@ uv run pytest
 uv run pyinstaller --noconfirm LiveLedger.spec
 ```
 
-`core/` is pure Python without Qt or a database, `data/` is SQLite with numbered migrations, `ui/` is PySide6. The
+`core/` is pure Python without Qt or a database, `data/` is SQLite with numbered migrations, `overlay/` is the
+FastAPI server for OBS, `ui/` is PySide6. The
 reports in `liveledger/demo` are made up. CI builds the exe and runs it with `--self-test`; a `v*` tag publishes a release.

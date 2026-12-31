@@ -1,10 +1,12 @@
 """Start the app. --self-test runs the demo data through the whole app in a temporary folder."""
 
 import argparse
+import json
 import logging
 import os
 import sys
 import tempfile
+import urllib.request
 from datetime import date
 from decimal import Decimal
 from logging.handlers import RotatingFileHandler
@@ -54,6 +56,18 @@ def self_test(folder: Path) -> None:
         ledger = Ledger(store)
         assert ledger.import_lines(rows, guess_mapping(headers, LEDGER_FIELDS)).added == 8
         assert len([o for o in ledger.check().orders if o.result in TO_CHECK]) == 3
+        from websockets.sync.client import connect
+
+        from .overlay.server import Overlay
+
+        overlay = Overlay(store.overlay_css)
+        overlay.start(0)
+        address = f"127.0.0.1:{overlay.port}"
+        with connect(f"ws://{address}/ws", origin=f"http://{address}", proxy=None) as client:
+            assert json.loads(client.recv(timeout=5))["live"] is False
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://{address}/", timeout=5) as page:
+            assert b"LiveLedger overlay" in page.read()
+        overlay.stop()
         window = MainWindow(store)
         window.show()
         QApplication.processEvents()

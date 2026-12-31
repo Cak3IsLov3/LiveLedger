@@ -1,0 +1,57 @@
+/* Style of the OBS overlay. Change anything you like, then refresh the browser source in OBS.
+   Delete this file and restart LiveLedger to get the original back.
+   Sizes use vw and vh, so they follow the width and height you set in OBS. */
+
+:root {
+  --panel: rgb(16 20 28 / 88%);
+  --text: #ffffff;
+  --quiet: #c3cad6;
+  --accent: #ffc83d;
+}
+
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: "Segoe UI", sans-serif;
+  overflow: hidden;
+}
+
+/* Landscape, for example 1920 x 1080: a panel at the bottom left. */
+#overlay {
+  position: absolute;
+  left: 3vw;
+  bottom: 5vh;
+  width: 44vw;
+  box-sizing: border-box;
+  padding: 1.4vw 1.7vw;
+  border-radius: 0.8vw;
+  background: var(--panel);
+  font-size: 1.25vw;
+}
+
+#current {
+  margin: 0;
+  font-size: 2.3em;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+#next, #goal { display: flex; gap: 0.8em; margin-top: 0.8em; color: var(--quiet); }
+#next-label, #goal-label { font-weight: 600; color: var(--text); }
+#next-list { margin: 0; padding: 0; list-style: none; min-width: 0; }
+#next-list li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+#goal { align-items: center; }
+#goal-track { flex: 1; height: 0.7em; border-radius: 0.35em; background: rgb(255 255 255 / 22%); overflow: hidden; }
+#goal-bar { height: 100%; background: var(--accent); transition: width 0.4s ease-out; }
+#goal-percent { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Portrait, for example 1080 x 1920: full width near the top, because the chat covers the bottom. */
+@media (orientation: portrait) {
+  #overlay { left: 4vw; right: 4vw; top: 12vh; bottom: auto; width: auto; padding: 3vw 3.5vw; border-radius: 2vw; font-size: 3vw; }
+  #current { font-size: 1.9em; }
+}

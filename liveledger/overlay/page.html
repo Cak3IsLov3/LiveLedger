@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>LiveLedger overlay</title>
+<link rel="stylesheet" href="/overlay.css">
+<body>
+<main id="overlay" hidden>
+  <p id="current"></p>
+  <div id="next"><span id="next-label">Next</span><ol id="next-list"></ol></div>
+  <div id="goal"><span id="goal-label">Goal</span><div id="goal-track"><div id="goal-bar"></div></div><span id="goal-percent"></span></div>
+</main>
+<script>
+const el = id => document.getElementById(id);
+
+function show(data) {
+  el("overlay").hidden = !data.live;
+  el("current").textContent = data.current;
+  el("current").hidden = !data.current;
+  el("next-list").replaceChildren(...data.next.map(title => {
+    const item = document.createElement("li");
+    item.textContent = title;
+    return item;
+  }));
+  el("next").hidden = !data.next.length;
+  el("goal").hidden = data.goal === null;
+  el("goal-bar").style.width = (data.goal ?? 0) + "%";
+  el("goal-percent").textContent = (data.goal ?? 0) + "%";
+}
+
+function connect() {
+  const socket = new WebSocket(`ws://${location.host}/ws`);
+  socket.onmessage = event => show(JSON.parse(event.data));
+  socket.onclose = () => {  // LiveLedger closed: show nothing old, and try again
+    el("overlay").hidden = true;
+    setTimeout(connect, 1000);
+  };
+}
+connect();
+</script>
+</body>
+</html>
