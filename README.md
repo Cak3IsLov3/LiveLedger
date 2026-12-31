@@ -70,8 +70,8 @@ Viewers never see your cost, floor price or profit, only how full the goal bar i
 
 ## Fees
 
-Rates are data in `fees.yaml`, in your data folder (Settings, **Open fee file**). A new rate or sales tier is
-a new entry with a later `valid_from`, so older shows keep their old rates.
+Change your rates with **Edit fees** in **Settings**. New rates count from the date you choose, so older shows keep their
+old rates. Everything is stored in `fees.yaml` in your data folder, which you can also edit yourself (**Open fee file**).
 
 Rates last checked: **2026-12-31**, through search results that quote Whatnot's
 [fee page](https://help.whatnot.com/hc/en-us/articles/4847069165965). The page itself could not be read

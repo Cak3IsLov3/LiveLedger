@@ -1,15 +1,19 @@
+from dataclasses import replace
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 
 import segno
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QDate, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QWidget,
+    QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QWidget,
 )
 
+from ..core.fees import FeeProfile, profile_on
 from ..data.store import Store
-from .common import button, confirm, read_amount, warn
+from .common import SYMBOLS, button, confirm, read_amount, warn
 
 WHOLE = ("retention_days", "overlay_port", "remote_port")
 NUMBERS = {
@@ -21,6 +25,63 @@ NUMBERS = {
     "overlay_port": "Overlay port",
     "remote_port": "Remote port",
 }
+
+
+RATES = {
+    "commission_pct": "Commission (% of the item price)",
+    "processing_pct": "Processing (% of the order total)",
+    "fixed_fee": "Fixed fee per order",
+    "vat_pct": "VAT on the fees (%, 0 if you do not pay it)",
+}
+
+
+class FeeDialog(QDialog):
+    """Change the rates of a fee profile from a day on, or make a new profile by changing the name."""
+
+    def __init__(self, parent: QWidget | None, store: Store, profile: FeeProfile):
+        super().__init__(parent)
+        self.setWindowTitle("Edit fees")
+        self._store, self._profile = store, profile
+        self.name, self.tier = QLineEdit(profile.name), QLineEdit(profile.tier)
+        self.currency = QComboBox()
+        self.currency.addItems(list(dict.fromkeys((profile.currency, *SYMBOLS))))
+        self.rates = {key: QLineEdit(str(getattr(profile, key))) for key in RATES}
+        self.cap = QLineEdit("" if profile.commission_cap is None else str(profile.commission_cap))
+        self.cap.setPlaceholderText("Empty = no limit")
+        self.valid_from = QDateEdit(QDate.currentDate())
+        self.valid_from.setCalendarPopup(True)
+        note = QLabel("These rates count from the date below. Shows before it keep the older rates. Change the name to make "
+                      "a new profile. Check the rates on Whatnot's fee page.")
+        note.setWordWrap(True)
+        form = QFormLayout(self)
+        form.addRow(note)
+        form.addRow("Name", self.name)
+        form.addRow("Sales tier", self.tier)
+        form.addRow("Currency", self.currency)
+        for key, label in RATES.items():
+            form.addRow(label, self.rates[key])
+        form.addRow("No commission above this price", self.cap)
+        form.addRow("Valid from", self.valid_from)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    def accept(self) -> None:
+        try:
+            name, cap = self.name.text().strip(), self.cap.text().strip()
+            if not name:
+                raise ValueError("Give the profile a name")
+            self._store.save_fees(replace(
+                self._profile, name=name, tier=self.tier.text().strip(), currency=self.currency.currentText(),
+                commission_cap=read_amount(cap, "No commission above this price") if cap else None,
+                valid_from=self.valid_from.date().toPython(),
+                **{key: read_amount(box.text(), RATES[key]) for key, box in self.rates.items()},
+            ))
+        except (OSError, ValueError) as error:
+            warn(self, error)
+            return
+        super().accept()
 
 
 class SettingsTab(QWidget):
@@ -61,6 +122,7 @@ class SettingsTab(QWidget):
         self.show_remote(None)
         buttons = QHBoxLayout()
         buttons.addWidget(button("Save", self.save))
+        buttons.addWidget(button("Edit fees", self.edit_fees))
         buttons.addWidget(button("Open fee file", self.open_fees))
         buttons.addWidget(button("Reload fee file", self.reload_fees))
         self.style_button = button("Open overlay style", lambda: self._open(self._store.overlay_css))
@@ -138,6 +200,16 @@ class SettingsTab(QWidget):
     def renew_code(self) -> None:
         if confirm(self, "Make a new code? Devices that use the old one stop working until they scan the new one."):
             self._store.put("remote_token", "")
+            self.changed.emit()
+
+    def edit_fees(self) -> None:
+        name = self.profile_box.currentText()
+        try:
+            profile = profile_on(self._store.profiles, name, date.today())
+        except ValueError as error:
+            warn(self, error)
+            return
+        if FeeDialog(self, self._store, profile).exec():
             self.changed.emit()
 
     def open_fees(self) -> None:

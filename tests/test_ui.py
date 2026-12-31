@@ -1,6 +1,7 @@
 import json
 import socket
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 import pytest
@@ -16,6 +17,7 @@ from liveledger.ui.common import MappingDialog
 from liveledger.ui.inventory import CardDialog
 from liveledger.ui.main_window import MainWindow
 from liveledger.ui.sales import ReportDialog
+from liveledger.ui.settings import FeeDialog
 
 
 @pytest.fixture
@@ -104,6 +106,44 @@ def test_broken_fee_file_keeps_the_old_rates(window):
     window.settings.reload_fees()
     assert "not valid" in window.messages[-1]
     assert len(window.store.profiles) == 3
+
+
+def test_edit_fees(window, monkeypatch):
+    store, before = window.store, window.store.fee_file.read_text(encoding="utf-8")
+    old = store.profile()
+
+    def edit(**texts):
+        def fill(self):
+            for key, text in texts.items():
+                {**self.rates, "name": self.name, "cap": self.cap}[key].setText(text)
+            self.accept()
+            return self.result()
+        monkeypatch.setattr(FeeDialog, "exec", fill)
+        window.settings.edit_fees()
+
+    edit(commission_pct="5,5", cap="")
+    assert (store.profile().commission_pct, store.profile().commission_cap) == (D("5.5"), None)
+    assert "Commission 5.5%" in window.settings.rates.text()
+    assert store.profile(old.valid_from) == old  # shows from before keep their rates
+    assert store.fee_file.read_text(encoding="utf-8").startswith(before.rstrip())
+    edit(commission_pct="6")  # a correction on the same day
+    assert store.profile().commission_pct == 6
+    edit(name="Vintage: été", commission_pct="4")
+    assert (store.profile_name, store.profile().commission_pct) == ("Vintage: été", 4)
+    saved = store.fee_file.read_bytes()
+    for wrong in ({"commission_pct": "100"}, {"processing_pct": "abc"}, {"vat_pct": "-1"}, {"name": " "}):
+        count = len(window.messages)
+        edit(**wrong)
+        assert len(window.messages) == count + 1 and store.fee_file.read_bytes() == saved
+    store.reload_fees()
+    assert store.profile().commission_pct == 4
+
+
+def test_new_fee_profile_must_be_valid_today(window):
+    future = replace(window.store.profile(), name="Later", valid_from=date.today() + timedelta(days=1))
+    with pytest.raises(ValueError, match="Later"):
+        window.store.save_fees(future)
+    assert "Later" not in window.store.fee_file.read_text(encoding="utf-8")
 
 
 def test_from_lineup_to_live_show_and_report(window, monkeypatch, qtbot):

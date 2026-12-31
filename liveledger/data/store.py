@@ -12,7 +12,7 @@ from pathlib import Path
 from sqlalchemy import event, func
 from sqlmodel import Session, create_engine, select
 
-from ..core.fees import ZERO, Drift, FeeCheck, FeeProfile, check_drift, fees_on_total, load_profiles, profile_on
+from ..core.fees import ZERO, Drift, FeeCheck, FeeProfile, add_profile, check_drift, fees_on_total, load_profiles, profile_on
 from ..core.floor import floor_price
 from ..core.importer import CardRow, Mapping, ReportRow, RowError, parse_cards, parse_report
 from ..core.matching import CardRef, SaleRef, match_sales, rank
@@ -90,6 +90,20 @@ class Store:
 
     def reload_fees(self) -> None:
         self.profiles = load_profiles(self.fee_file.read_text(encoding="utf-8"))
+
+    def save_fees(self, profile: FeeProfile) -> None:
+        """Add new rates to the fee file and use that profile. Older rates stay, for older shows."""
+        for value in (profile.commission_pct, profile.processing_pct, profile.vat_pct):
+            if value >= 100:
+                raise ValueError("Percentages must be below 100")
+        text = add_profile(self.fee_file.read_text(encoding="utf-8"), profile)
+        profiles = load_profiles(text)
+        profile_on(profiles, profile.name, date.today())  # a new profile must be usable today
+        new = self.fee_file.with_suffix(".tmp")
+        new.write_text(text, encoding="utf-8")
+        new.replace(self.fee_file)
+        self.profiles = profiles
+        self.put("profile", profile.name)
 
     @property
     def profile_name(self) -> str:
