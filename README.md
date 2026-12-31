@@ -4,6 +4,15 @@ A local Windows app for people who sell trading cards on Whatnot. Whatnot knows 
 it cost you. LiveLedger imports Whatnot's report, matches every sale to your inventory, and shows your
 true profit per card, per category and per show.
 
+![LiveLedger with demo data: inventory with floor prices, a live show, matching a sale, and the profit reports](docs/liveledger.gif)
+
+Download `LiveLedger.exe` from [Releases](https://github.com/Cak3IsLov3/LiveLedger/releases). To look around first, start it
+with made-up data. Nothing you do there is kept:
+
+```
+LiveLedger.exe --demo
+```
+
 Not made by or connected to Whatnot. It never logs in to Whatnot and never automates it.
 
 ## What it does
@@ -16,6 +25,8 @@ Not made by or connected to Whatnot. It never logs in to Whatnot and never autom
 - **Report import**: choose which column holds what. Reads `1,234.56` and `1.234,56`. Importing a file twice adds nothing.
 - **Matching**: your item ID in the SKU or title first, then the title, then a review list for you to decide.
 - **Show report**: revenue, fees, cost, profit per card and category, profit per hour, and how much of your lineup sold.
+- **Shows compared**: profit, profit per hour and sell-through of all your shows side by side, with a warning while you have
+  too few shows to draw conclusions.
 - **Fee check**: warns when the real fees no longer fit your fee profile, and shows the rate it sees.
 - **Payout check**: import Whatnot's ledger and see per order whether the booked amount is what you expected.
 - **OBS overlay**: shows the current card, the next cards and a goal bar in your stream.
@@ -68,6 +79,14 @@ delete the buyer names of a show, or have them deleted after a number of days. D
 
 This is not tax advice.
 
+## How it works
+
+- **Matching** goes from certain to uncertain: item ID, then title. A title match counts only if every number on the card
+  is in the title and no other card comes close, so a PSA 10 never becomes a PSA 9. The rest is for you to decide.
+- **Money** is `Decimal` everywhere and stored as text. The floor price is tested against every lower price near it.
+- **The live show** is a log of events that is only added to. The screen is rebuilt from the log, and undo is an event too.
+- **Fees** are data with a start date. The app compares them with the real fees after every import.
+
 ## Develop
 
 Needs [uv](https://docs.astral.sh/uv/).
@@ -77,6 +96,7 @@ uv sync
 uv run python main.py
 uv run pytest
 uv run pyinstaller --noconfirm LiveLedger.spec
+uv run --with pillow python docs/make_gif.py
 ```
 
 `core/` is pure Python without Qt or a database, `data/` is SQLite with numbered migrations, `overlay/` is the

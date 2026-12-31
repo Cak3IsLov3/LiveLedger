@@ -21,6 +21,7 @@ from .core.reconcile import TO_CHECK
 from .data.ledger import Ledger
 from .data.lineups import Lineups
 from .data.store import Store
+from .demo_data import load_demo
 from .ui.main_window import MainWindow
 
 DEMO = Path(__file__).parent / "demo"
@@ -75,6 +76,10 @@ def self_test(folder: Path) -> None:
         assert window.report.totals["Sold from lineup"].text() == "3 of 6 cards"
         assert lineups.state(lineup).revenue == 80
         window.close()
+        demo = Store(folder / "demo")
+        load_demo(demo)
+        assert len(demo.shows()) == 3
+        demo.close()
     finally:
         store.close()
 
@@ -82,6 +87,7 @@ def self_test(folder: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="LiveLedger")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--demo", action="store_true", help="try the app with made-up data; nothing is kept")
     parser.add_argument("--data-dir", type=Path, default=None)
     args = parser.parse_args()
 
@@ -91,6 +97,18 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as folder:
             self_test(Path(folder))
         return 0
+
+    if args.demo:
+        app = QApplication(sys.argv[:1])
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder))
+            load_demo(store)
+            window = MainWindow(store)
+            window.setWindowTitle("LiveLedger - demo, nothing is kept")
+            window.show()
+            code = app.exec()
+            store.close()
+        return code
 
     app = QApplication(sys.argv[:1])
     folder = args.data_dir or user_data_path("LiveLedger", appauthor=False)

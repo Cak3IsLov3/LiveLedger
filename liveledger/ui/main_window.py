@@ -17,7 +17,7 @@ class MainWindow(QMainWindow):
     def __init__(self, store: Store):
         super().__init__()
         self.setWindowTitle("LiveLedger")
-        self.resize(1100, 700)
+        self.resize(1240, 760)
         self._store, self._lineups, self._overlay = store, Lineups(store), None
         lineups = self._lineups
         self.inventory, self.sales = InventoryTab(store), SalesTab(store, lineups)

@@ -309,6 +309,10 @@ class Store:
         hours = [show.hours for show in self.shows() if show_id in (None, show.id)]
         return build_report(lines, sum(hours, ZERO) if hours and all(hours) else None)
 
+    def show_reports(self) -> list[tuple[Show, ShowReport]]:
+        """Every show with its own report, newest first."""
+        return [(show, self.report(show.id)) for show in self.shows()]
+
     def sell_through(self, show_id: int) -> tuple[int, int] | None:
         """Cards of the lineup that sold in this show, and cards in the lineup. None without a lineup."""
         with self._session() as db:
