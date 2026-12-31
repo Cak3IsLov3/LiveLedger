@@ -42,6 +42,13 @@ MIGRATIONS = [
     CREATE INDEX live_event_lineup ON live_event(lineup_id);
     ALTER TABLE show ADD COLUMN lineup_id INTEGER REFERENCES lineup(id);
     """,
+    # 4: ledger lines for the payout check
+    """
+    CREATE TABLE ledger_line (
+        id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, created TEXT NOT NULL, kind TEXT NOT NULL,
+        order_id TEXT NOT NULL, message TEXT NOT NULL, amount TEXT NOT NULL, completed INTEGER NOT NULL
+    );
+    """,
 ]
 
 

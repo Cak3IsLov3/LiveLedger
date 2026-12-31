@@ -9,6 +9,7 @@ from liveledger.app import DEMO, self_test
 from liveledger.core.importer import CARD_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
 from liveledger.data.store import Store
 from liveledger.ui.lineup import PickCardsDialog
+from liveledger.ui.common import MappingDialog
 from liveledger.ui.inventory import CardDialog
 from liveledger.ui.main_window import MainWindow
 from liveledger.ui.sales import ReportDialog
@@ -158,3 +159,19 @@ def test_from_lineup_to_live_show_and_report(window, monkeypatch, qtbot):
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(DEMO / "livestream_report.csv"), ""))
     window.sales.import_report()
     assert window.report.totals["Sold from lineup"].text() == "3 of 6 cards"
+
+
+def test_payouts_tab(window, monkeypatch):
+    import_demo(window, monkeypatch)
+    tab = window.payouts
+    assert "No ledger yet" in tab.status.text()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(DEMO / "ledger.csv"), ""))
+    monkeypatch.setattr(MappingDialog, "exec", lambda self: True)
+    tab.import_ledger()
+    assert "Lines added: 8" in window.messages[-1]
+    assert "Orders to check: 3 of 5." in tab.status.text()
+    tab.only_check.setChecked(True)
+    assert tab.orders.rowCount() == 3
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    tab.delete()
+    assert "No ledger yet" in tab.status.text()

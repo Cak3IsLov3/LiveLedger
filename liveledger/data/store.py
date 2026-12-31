@@ -29,6 +29,7 @@ DEFAULTS = {
     "tolerance": "0.05",
     "retention_days": "0",  # 0 = keep buyer names
     "report_mapping": "{}",
+    "ledger_mapping": "{}",
 }
 EXPORT_COLUMNS = {
     "Item ID": "item_id", "Name": "name", "Set": "set_name", "Number": "number", "Category": "category",

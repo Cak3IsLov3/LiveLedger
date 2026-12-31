@@ -17,8 +17,9 @@ Not made by or connected to Whatnot. It never logs in to Whatnot and never autom
 - **Matching**: your item ID in the SKU or title first, then the title, then a review list for you to decide.
 - **Show report**: revenue, fees, cost, profit per card and category, profit per hour, and how much of your lineup sold.
 - **Fee check**: warns when the real fees no longer fit your fee profile, and shows the rate it sees.
+- **Payout check**: import Whatnot's ledger and see per order whether the booked amount is what you expected.
 
-Planned: payout check against the ledger, and an OBS overlay.
+Planned: an OBS overlay.
 
 ## Use it
 
@@ -28,6 +29,8 @@ Planned: payout check against the ledger, and an OBS overlay.
    and F4 redo. These keys work while LiveLedger is the active window.
 4. After the show, export the livestream report on whatnot.com (Seller Hub, Shipments, your show, Show Actions).
 5. In **Import and review**, import the file and decide about the sales that need review.
+6. Optional: export the ledger (Seller Hub, Ledger, up to 31 days at a time) and import it in **Payouts**. Periods may
+   overlap. Whatnot does not say which orders a payout covers, so the check is per order, not per payout.
 
 Import each show from one kind of report. The livestream report and the weekly orders report can write the same
 sale differently, and then it would count twice.
@@ -51,7 +54,8 @@ automatically, so check it yourself first. Known gaps:
 Everything stays on your PC in `%LOCALAPPDATA%\LiveLedger`: `liveledger.db`, `fees.yaml` and `liveledger.log`. Before an
 update changes the database, a copy is saved next to it (`liveledger.db.bak-v…`).
 
-From a report it stores the order ID, title, SKU, amounts, time and buyer username. It never stores addresses. You can
+From a report it stores the order ID, title, SKU, amounts, time and buyer username. From a ledger it stores the order ID, date, type, amount and message, but not the message of a tip. It never
+stores addresses. You can
 delete the buyer names of a show, or have them deleted after a number of days. Database copies are not cleaned.
 
 This is not tax advice.

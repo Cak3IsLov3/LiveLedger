@@ -1,6 +1,7 @@
 a = Analysis(
     ["main.py"],
     datas=[("liveledger/fees.yaml", "liveledger"), ("liveledger/demo", "liveledger/demo")],
+    excludes=["hypothesis", "setuptools", "pytest"],  # only for development
 )
 pyz = PYZ(a.pure)
 # disable_windowed_traceback: a failing --self-test must exit, not wait behind a dialog.

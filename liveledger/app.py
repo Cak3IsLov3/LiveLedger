@@ -14,7 +14,9 @@ from platformdirs import user_data_path
 from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .core.importer import CARD_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
+from .core.importer import CARD_FIELDS, LEDGER_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
+from .core.reconcile import TO_CHECK
+from .data.ledger import Ledger
 from .data.lineups import Lineups
 from .data.store import Store
 from .ui.main_window import MainWindow
@@ -48,6 +50,10 @@ def self_test(folder: Path) -> None:
         result = store.import_report(rows, guess_mapping(headers, REPORT_FIELDS), "Self-test", date(2026, 11, 14),
                                      lineup_id=lineup)
         assert (result.matched, result.review) == (4, 1), result
+        headers, rows = read_csv((DEMO / "ledger.csv").read_bytes())
+        ledger = Ledger(store)
+        assert ledger.import_lines(rows, guess_mapping(headers, LEDGER_FIELDS)).added == 8
+        assert len([o for o in ledger.check().orders if o.result in TO_CHECK]) == 3
         window = MainWindow(store)
         window.show()
         QApplication.processEvents()

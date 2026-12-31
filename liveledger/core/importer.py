@@ -47,7 +47,18 @@ CARD_FIELDS: dict[str, tuple[str, ...]] = {
 }
 CARD_REQUIRED = ("name", "cost")
 
+LEDGER_FIELDS: dict[str, tuple[str, ...]] = {
+    "created": ("created date", "created", "date"),
+    "amount": ("amount", "transaction amount", "net"),
+    "order_id": ("order id", "order number", "order numeric id"),
+    "type": ("transaction type", "type"),
+    "status": ("status",),
+    "message": ("message", "transaction message", "description"),
+}
+LEDGER_REQUIRED = ("created", "amount", "order_id", "type")
+
 Mapping = dict[str, str]
+SPLIT_WRONG = "\0"  # key in a row that has more cells than the header
 
 
 @dataclass(frozen=True)
@@ -71,6 +82,17 @@ class ReportRow:
     buyer_total: Decimal | None = None
     fee: Decimal | None = None
     net: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class LedgerRow:
+    key: str
+    created: str
+    kind: str  # sale, refund, adjustment, tip, payout or other
+    order_id: str
+    message: str
+    amount: Decimal
+    completed: bool
 
 
 @dataclass(frozen=True)
@@ -134,7 +156,10 @@ def read_csv(data: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
                 if duplicates:
                     raise ValueError(f"The file has the column '{duplicates[0]}' twice")
             else:
-                rows.append((reader.line_num, {h: c.strip() for h, c in zip(headers, cells) if h}))
+                row = {h: c.strip() for h, c in zip(headers, cells) if h}
+                if any(cell.strip() for cell in cells[len(headers):]):
+                    row[SPLIT_WRONG] = "yes"
+                rows.append((reader.line_num, row))
     except csv.Error as error:
         raise ValueError(f"The file is not a valid CSV: {error}") from error
     return [h for h in headers if h], rows
@@ -174,6 +199,8 @@ def _parse[T](rows: list[tuple[int, dict[str, str]]], mapping: Mapping, required
                 raise ValueError(f"{mapping[field]}: {error}") from error
 
         try:
+            if SPLIT_WRONG in row:
+                raise ValueError("the row has more cells than the header, maybe because of a quote in a title")
             item = build(text, money)
         except ValueError as error:
             errors.append(RowError(number, str(error)))
@@ -235,6 +262,42 @@ def parse_report(rows: list[tuple[int, dict[str, str]]], mapping: Mapping) -> tu
         )
 
     return _parse(rows, mapping, REPORT_REQUIRED, build)
+
+
+def _ledger_kind(type_text: str, message: str) -> str:
+    text = _normal(type_text)
+    if "payout" in text or "withdraw" in text:
+        return "payout"
+    if "refund" in text or ("adjust" in text and "refund" in message.casefold()):
+        return "refund"
+    for word, kind in (("adjust", "adjustment"), ("tip", "tip"), ("sale", "sale"), ("earning", "sale")):
+        if word in text:
+            return kind
+    return "other"
+
+
+def parse_ledger(rows: list[tuple[int, dict[str, str]]], mapping: Mapping) -> tuple[list[LedgerRow], list[RowError]]:
+    seen: Counter[str] = Counter()
+
+    def build(text, money) -> LedgerRow:
+        amount = money("amount")
+        if amount is None:
+            raise ValueError("the amount is empty")
+        if not text("type"):
+            raise ValueError("the type is empty")
+        order_id = text("order_id").strip("-–— ")  # Whatnot writes a dash when there is none
+        kind = _ledger_kind(text("type"), text("message"))
+        # The export has no transaction ID. The status is left out, because it changes later.
+        identity = "|".join((text("created"), text("type"), order_id, text("message"), f"{amount:.2f}"))
+        seen[identity] += 1
+        return LedgerRow(
+            key=hashlib.sha256(f"{identity}|{seen[identity]}".encode()).hexdigest(),
+            created=text("created"), kind=kind, order_id=order_id,
+            message="" if kind == "tip" else text("message"),  # may name the buyer
+            amount=amount, completed=text("status").casefold() != "processing",
+        )
+
+    return _parse(rows, mapping, LEDGER_REQUIRED, build)
 
 
 def parse_cards(rows: list[tuple[int, dict[str, str]]], mapping: Mapping) -> tuple[list[CardRow], list[RowError]]:
