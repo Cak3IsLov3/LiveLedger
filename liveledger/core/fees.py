@@ -1,6 +1,6 @@
 """Whatnot fee model. Rates come from fee profiles (data), never from code."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from statistics import median
@@ -77,7 +77,14 @@ def profile_on(profiles: list[FeeProfile], name: str, day: date) -> FeeProfile:
     versions = [p for p in profiles if p.name == name and p.valid_from <= day]
     if not versions:
         raise ValueError(f"No fee profile '{name}' is valid on {day}")
-    return max(versions, key=lambda p: p.valid_from)
+    return max(reversed(versions), key=lambda p: p.valid_from)  # same day twice: the last one in the file corrects the first
+
+
+def add_profile(text: str, profile: FeeProfile) -> str:
+    """The fee file with one more entry at the end. What is already there, comments included, stays as it is."""
+    entry = {key: float(value) if isinstance(value, Decimal) else value
+             for key, value in asdict(profile).items() if value is not None}
+    return f"{text.rstrip()}\n\n{yaml.safe_dump([entry], sort_keys=False, allow_unicode=True)}"
 
 
 def fees_on_total(profile: FeeProfile, item: Decimal, order_total: Decimal) -> Fees:
