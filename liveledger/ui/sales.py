@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.importer import REPORT_FIELDS, REPORT_REQUIRED, Mapping
+from ..data.lineups import Lineups
 from ..data.store import ImportResult, Store
 from .common import MappingDialog, Table, button, choose_csv, confirm, errors_text, read_amount, show_money, warn
 
@@ -15,7 +16,8 @@ METHODS = {"exact": "item ID", "manual": "by you", "review": "needs review", "no
 
 
 class ReportDialog(MappingDialog):
-    def __init__(self, parent: QWidget | None, headers, first_row, name: str, saved: Mapping):
+    def __init__(self, parent: QWidget | None, headers, first_row, name: str, saved: Mapping,
+                 lineups: Lineups):
         super().__init__(parent, headers, first_row, REPORT_FIELDS, REPORT_REQUIRED, saved)
         self.setWindowTitle("Import a show")
         self.name = QLineEdit(name)
@@ -23,9 +25,21 @@ class ReportDialog(MappingDialog):
         self.day.setCalendarPopup(True)
         self.hours = QLineEdit()
         self.hours.setPlaceholderText("Optional, for profit per hour")
+        self._lineups = lineups
+        self.lineup = QComboBox()
+        self.lineup.addItem("(none)", None)
+        for lineup in lineups.all():
+            self.lineup.addItem(lineup.name, lineup.id)
+        self.lineup.currentIndexChanged.connect(self._load_hours)
         self.form.insertRow(0, "Show name", self.name)
         self.form.insertRow(1, "Show date (sets the fee rates)", self.day)
-        self.form.insertRow(2, "Hours live", self.hours)
+        self.form.insertRow(2, "Lineup (for sell-through)", self.lineup)
+        self.form.insertRow(3, "Hours live", self.hours)
+
+    def _load_hours(self) -> None:
+        state = self._lineups.state(self.lineup.currentData()) if self.lineup.currentData() is not None else None
+        if state and state.ended:
+            self.hours.setText(str(state.hours))
 
     def show_hours(self) -> Decimal | None:
         text = self.hours.text().strip()
@@ -45,9 +59,9 @@ class SalesTab(QWidget):
 
     changed = Signal()
 
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, lineups: Lineups):
         super().__init__()
-        self._store = store
+        self._store, self._lineups = store, lineups
         self.show_box = QComboBox()
         self.show_box.setAccessibleName("Show")
         self.show_box.currentIndexChanged.connect(self._fill)
@@ -144,12 +158,13 @@ class SalesTab(QWidget):
             return
         headers, rows, path = chosen
         dialog = ReportDialog(self, headers, rows[0][1] if rows else {}, path.stem,
-                              json.loads(self._store.get("report_mapping")))
+                              json.loads(self._store.get("report_mapping")), self._lineups)
         if not dialog.exec():
             return
         day: date = dialog.day.date().toPython()
         try:
-            result = self._store.import_report(rows, dialog.mapping(), dialog.name.text(), day, dialog.show_hours())
+            result = self._store.import_report(rows, dialog.mapping(), dialog.name.text(), day, dialog.show_hours(),
+                                               dialog.lineup.currentData())
         except ValueError as error:
             warn(self, error)
             return

@@ -42,6 +42,7 @@ class Show(SQLModel, table=True):
     name: str
     day: str  # ISO date
     hours: Decimal | None = Field(default=None, sa_type=Money)
+    lineup_id: int | None = None
 
 
 class Sale(SQLModel, table=True):
@@ -69,3 +70,29 @@ class Sale(SQLModel, table=True):
 class Setting(SQLModel, table=True):
     key: str = Field(primary_key=True)
     value: str
+
+
+class Lineup(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    goal: Decimal = Field(default=Decimal(0), sa_type=Money)  # profit to aim for, 0 = no goal
+
+
+class LineupItem(SQLModel, table=True):
+    __tablename__ = "lineup_item"
+    id: int | None = Field(default=None, primary_key=True)
+    lineup_id: int
+    card_id: int
+    position: int
+    start_price: Decimal = Field(sa_type=Money)
+
+
+class LiveEvent(SQLModel, table=True):
+    """Only ever added to, see core/events.py."""
+
+    __tablename__ = "live_event"
+    id: int | None = Field(default=None, primary_key=True)
+    lineup_id: int
+    kind: str
+    at: str
+    data: str  # JSON

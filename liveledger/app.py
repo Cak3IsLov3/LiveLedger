@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 from datetime import date
+from decimal import Decimal
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .core.importer import CARD_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
+from .data.lineups import Lineups
 from .data.store import Store
 from .ui.main_window import MainWindow
 
@@ -36,13 +38,22 @@ def self_test(folder: Path) -> None:
         headers, rows = read_csv((DEMO / "inventory.csv").read_bytes())
         added, errors = store.import_cards(rows, guess_mapping(headers, CARD_FIELDS))
         assert (added, errors) == (6, []), errors
+        lineups = Lineups(store)
+        lineup = lineups.create("Self-test")
+        lineups.add(lineup, [card.id for card in store.cards()])
+        lineups.start(lineup)
+        lineups.sell(lineup, 1, Decimal(80))
+        lineups.end(lineup)
         headers, rows = read_csv((DEMO / "livestream_report.csv").read_bytes())
-        result = store.import_report(rows, guess_mapping(headers, REPORT_FIELDS), "Self-test", date(2026, 11, 14))
+        result = store.import_report(rows, guess_mapping(headers, REPORT_FIELDS), "Self-test", date(2026, 11, 14),
+                                     lineup_id=lineup)
         assert (result.matched, result.review) == (4, 1), result
         window = MainWindow(store)
         window.show()
         QApplication.processEvents()
         assert window.report.totals["Profit"].text() == "€59.71", window.report.totals["Profit"].text()
+        assert window.report.totals["Sold from lineup"].text() == "3 of 6 cards"
+        assert lineups.state(lineup).revenue == 80
         window.close()
     finally:
         store.close()

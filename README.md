@@ -10,19 +10,24 @@ Not made by or connected to Whatnot. It never logs in to Whatnot and never autom
 
 - **Inventory**: cards with cost, grade and location. CSV import with a reason for every skipped row, and CSV export.
 - **Floor price**: the lowest item price that still gives your target margin after all fees.
+- **Lineup**: put cards in show order with start prices, and see which start under the floor.
+- **Live helper**: current card, floor price, sold price, running profit and goal. Undo and redo. Every action is saved at
+  once, so a crash loses nothing.
 - **Report import**: choose which column holds what. Reads `1,234.56` and `1.234,56`. Importing a file twice adds nothing.
 - **Matching**: your item ID in the SKU or title first, then the title, then a review list for you to decide.
-- **Show report**: revenue, fees, cost, profit per card and category, profit per hour.
+- **Show report**: revenue, fees, cost, profit per card and category, profit per hour, and how much of your lineup sold.
 - **Fee check**: warns when the real fees no longer fit your fee profile, and shows the rate it sees.
 
-Planned: lineup planner, live helper, payout check against the ledger, and an OBS overlay.
+Planned: payout check against the ledger, and an OBS overlay.
 
 ## Use it
 
 1. Add your cards. Each gets an item ID such as `LL-0001`. Put it in the Whatnot listing's SKU or title.
 2. In **Settings**, choose your fee profile and target margin.
-3. After the show, export the livestream report on whatnot.com (Seller Hub, Shipments, your show, Show Actions).
-4. In **Import and review**, import the file and decide about the sales that need review.
+3. Optional: make a **Lineup** and start the show. In **Live**, type the sold price and press Enter. F2 is no sale, F3 undo
+   and F4 redo. These keys work while LiveLedger is the active window.
+4. After the show, export the livestream report on whatnot.com (Seller Hub, Shipments, your show, Show Actions).
+5. In **Import and review**, import the file and decide about the sales that need review.
 
 Import each show from one kind of report. The livestream report and the weekly orders report can write the same
 sale differently, and then it would count twice.
@@ -38,6 +43,7 @@ automatically, so check it yourself first. Known gaps:
 
 - US volume tiers are not included: public sources disagree about them.
 - One order with several items is treated as separate orders, each with its own fixed fee.
+- Live fees are estimates. The report brings the real price and fee, and only the report marks a card as sold.
 - A line with a quantity above 1 is matched to one card.
 
 ## Your data

@@ -17,7 +17,8 @@ class ReportTab(QWidget):
         self.notes.setWordWrap(True)
         self.notes.setTextFormat(Qt.TextFormat.PlainText)
         self.totals = {name: QLabel() for name in
-                       ("Profit", "Revenue", "Whatnot fees", "Tips and other", "Cost of cards", "Profit per hour")}
+                       ("Profit", "Revenue", "Whatnot fees", "Tips and other", "Cost of cards", "Profit per hour",
+                        "Sold from lineup")}
         form = QFormLayout()
         for name, label in self.totals.items():
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -57,6 +58,8 @@ class ReportTab(QWidget):
             return show_money(amount, currency), amount
 
         values = (report.profit, report.revenue, report.fees, report.other, report.cost, report.profit_per_hour)
+        sold = self._store.sell_through(show_id) if show_id is not None else None
+        self.totals["Sold from lineup"].setText(f"{sold[0]} of {sold[1]} cards" if sold else "not known (no lineup chosen)")
         for label, value in zip(self.totals.values(), values):
             label.setText("not known (no hours entered)" if value is None else show_money(value, currency))
         self.categories.fill([(None, [name, money(profit)]) for name, profit in report.by_category.items()])
