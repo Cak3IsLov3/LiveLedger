@@ -53,9 +53,9 @@ class _Item(QTableWidgetItem):
 class Table(QTableWidget):
     """Read-only table. Every row remembers the id of its record."""
 
-    def __init__(self, headers: list[str], name: str, wide_column: int = 0):
+    def __init__(self, headers: list[str], name: str, wide_column: int = 0, sortable: bool = True):
         super().__init__(0, len(headers))
-        self._wide_column = wide_column
+        self._wide_column, self._sortable = wide_column, sortable
         self.setHorizontalHeaderLabels(headers)
         self.setAccessibleName(name)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -63,7 +63,7 @@ class Table(QTableWidget):
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setTabKeyNavigation(False)
         self.verticalHeader().hide()
-        self.setSortingEnabled(True)
+        self.setSortingEnabled(sortable)
         self.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
 
     def fill(self, rows: list[tuple[int | None, list[str | tuple[str, Decimal]]]]) -> None:
@@ -80,7 +80,7 @@ class Table(QTableWidget):
                     item.setData(SORT_ROLE, float(amount))
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.setItem(r, c, item)
-        self.setSortingEnabled(True)
+        self.setSortingEnabled(self._sortable)
         header = self.horizontalHeader()
         header.resizeSections(QHeaderView.ResizeMode.ResizeToContents)
         for column in range(self.columnCount()):
@@ -94,11 +94,23 @@ class Table(QTableWidget):
         item = self.item(self.currentRow(), 0)
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
+    def selected_ids(self) -> list[int]:
+        return [self.item(index.row(), 0).data(Qt.ItemDataRole.UserRole) for index in self.selectionModel().selectedRows()
+                if not self.isRowHidden(index.row())]
+
     def select(self, record_id: int | None) -> None:
         for row in range(self.rowCount() if record_id is not None else 0):
             if self.item(row, 0).data(Qt.ItemDataRole.UserRole) == record_id:
                 self.selectRow(row)
                 return
+
+
+def filter_rows(table: Table, search: str) -> None:
+    """Show only the rows that contain every word."""
+    words = search.casefold().split()
+    for row in range(table.rowCount()):
+        text = " ".join(table.item(row, c).text() for c in range(table.columnCount())).casefold()
+        table.setRowHidden(row, not all(word in text for word in words))
 
 
 def choose_csv(parent: QWidget) -> tuple[list[str], list[tuple[int, dict[str, str]]], Path] | None:

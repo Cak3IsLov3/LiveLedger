@@ -27,6 +27,21 @@ MIGRATIONS = [
     """,
     # 2: shipping per card
     "ALTER TABLE card ADD COLUMN shipping TEXT;",
+    # 3: lineups and the live event log
+    """
+    CREATE TABLE lineup (id INTEGER PRIMARY KEY, name TEXT NOT NULL, goal TEXT NOT NULL);
+    CREATE TABLE lineup_item (
+        id INTEGER PRIMARY KEY, lineup_id INTEGER NOT NULL REFERENCES lineup(id),
+        card_id INTEGER NOT NULL REFERENCES card(id), position INTEGER NOT NULL, start_price TEXT NOT NULL,
+        UNIQUE (lineup_id, card_id)
+    );
+    CREATE TABLE live_event (
+        id INTEGER PRIMARY KEY, lineup_id INTEGER NOT NULL REFERENCES lineup(id),
+        kind TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL
+    );
+    CREATE INDEX live_event_lineup ON live_event(lineup_id);
+    ALTER TABLE show ADD COLUMN lineup_id INTEGER REFERENCES lineup(id);
+    """,
 ]
 
 

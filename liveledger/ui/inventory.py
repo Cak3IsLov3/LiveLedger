@@ -7,7 +7,9 @@ from PySide6.QtWidgets import (
 from ..core.importer import CARD_FIELDS, CARD_REQUIRED
 from ..data.models import Card
 from ..data.store import Store
-from .common import MappingDialog, Table, button, choose_csv, confirm, errors_text, read_amount, show_money, warn
+from .common import (
+    MappingDialog, Table, button, choose_csv, confirm, errors_text, filter_rows, read_amount, show_money, warn,
+)
 
 TEXT_FIELDS = {
     "name": "Name", "set_name": "Set", "number": "Number", "category": "Sport or game",
@@ -92,16 +94,13 @@ class InventoryTab(QWidget):
         stock = [card for card in cards if card.status != "sold"]
         value = show_money(sum(card.cost for card in stock), currency)
         self.summary.setText(
-            f"Cards in stock: {len(stock)}, {value} at cost. Floor price is for a margin of {self._store.get('margin_pct')}%."
+            f"Cards not sold: {len(stock)}, {value} at cost. Floor price is for a margin of {self._store.get('margin_pct')}%."
             if cards else "No cards yet. Add a card, or import a CSV with at least a name and a cost column."
         )
         self._filter()
 
     def _filter(self) -> None:
-        words = self.search.text().casefold().split()
-        for row in range(self.table.rowCount()):
-            text = " ".join(self.table.item(row, c).text() for c in range(self.table.columnCount())).casefold()
-            self.table.setRowHidden(row, not all(word in text for word in words))
+        filter_rows(self.table, self.search.text())
 
     def _selected(self) -> Card | None:
         card = next((c for c in self._store.cards() if c.id == self.table.current_id()), None)

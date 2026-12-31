@@ -2,11 +2,13 @@ from datetime import date
 from decimal import Decimal as D
 
 import pytest
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
 from liveledger.app import DEMO, self_test
 from liveledger.core.importer import CARD_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
 from liveledger.data.store import Store
+from liveledger.ui.lineup import PickCardsDialog
 from liveledger.ui.inventory import CardDialog
 from liveledger.ui.main_window import MainWindow
 from liveledger.ui.sales import ReportDialog
@@ -98,3 +100,61 @@ def test_broken_fee_file_keeps_the_old_rates(window):
     window.settings.reload_fees()
     assert "not valid" in window.messages[-1]
     assert len(window.store.profiles) == 3
+
+
+def test_from_lineup_to_live_show_and_report(window, monkeypatch, qtbot):
+    answers = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: answers.pop(0))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("Friday", True))
+    monkeypatch.setattr(PickCardsDialog, "exec", lambda self: self.table.selectAll() or True)
+    window.show()
+    lineup, live = window.lineup, window.live
+    window.tabs.setCurrentWidget(lineup)
+    lineup.create()
+    lineup.add()
+    assert "Cards: 6. Start price under the floor: 0." in lineup.status.text()
+    lineup.table.selectRow(1)
+    lineup.price.setText("1")
+    lineup.price_button.click()
+    assert lineup.table.item(1, 5).text() == "under floor"
+    lineup.goal.setText("100")
+    lineup.goal.editingFinished.emit()
+    lineup.start()
+    assert window.tabs.currentWidget() is live
+    assert not lineup.start_button.isEnabled()
+
+    live.price.setText("80")
+    qtbot.keyClick(live.price, Qt.Key.Key_Return)
+    assert live.totals["Revenue"].text() == "€80.00"
+    assert live.goal.format().endswith("(28%)")
+
+    live.price.setText("5")
+    answers.append(QMessageBox.StandardButton.No)
+    live.sell()  # under the floor and not confirmed
+    assert live.totals["Sold"].text() == "1 of 6"
+    answers.append(QMessageBox.StandardButton.Yes)
+    live.sell()
+    assert live.totals["Sold"].text() == "2 of 6"
+
+    live.undo_button.click()
+    assert live.totals["Sold"].text() == "1 of 6"
+    live.redo_button.click()
+    assert live.totals["Sold"].text() == "2 of 6"
+    live.no_sale_button.click()
+    live.table.selectRow(2)
+    live.jump()
+    assert live.title.text().startswith("Tidewhale")
+
+    again = MainWindow(window.store)  # as after a crash
+    qtbot.addWidget(again)
+    assert again.tabs.currentWidget() is again.live
+    assert again.live.title.text() == live.title.text()
+
+    answers.append(QMessageBox.StandardButton.Yes)
+    live.end()
+    assert live.title.text() == "Show ended"
+    assert not live.price.isEnabled()
+    monkeypatch.setattr(ReportDialog, "exec", lambda self: self.lineup.setCurrentIndex(1) or True)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(DEMO / "livestream_report.csv"), ""))
+    window.sales.import_report()
+    assert window.report.totals["Sold from lineup"].text() == "3 of 6 cards"

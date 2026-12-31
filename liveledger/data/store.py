@@ -1,4 +1,4 @@
-"""Everything the screens can do with the data. The only module that opens the database."""
+"""Inventory, shows, reports and settings. Lineups and live shows are in lineups.py."""
 
 import csv
 import io
@@ -18,7 +18,7 @@ from ..core.importer import CardRow, Mapping, ReportRow, RowError, parse_cards, 
 from ..core.matching import CardRef, SaleRef, match_sales, rank
 from ..core.report import Line, ShowReport, build_report, is_sold
 from .migrations import migrate
-from .models import Card, Sale, Setting, Show
+from .models import Card, LineupItem, Sale, Setting, Show
 
 DEFAULT_FEES = Path(__file__).parent.parent / "fees.yaml"
 DEFAULTS = {
@@ -140,6 +140,8 @@ class Store:
         with self._session() as db:
             if db.exec(select(Sale).where(Sale.card_id == card_id)).first():
                 raise ValueError("This card has sales. Unmatch those first, or its profit would disappear.")
+            if db.exec(select(LineupItem).where(LineupItem.card_id == card_id)).first():
+                raise ValueError("This card is in a lineup. Remove it there, or delete the lineup, first.")
             db.delete(db.get(Card, card_id))
             db.commit()
 
@@ -184,7 +186,8 @@ class Store:
             return list(db.exec(query if show_id is None else query.where(Sale.show_id == show_id)))
 
     def import_report(self, rows: list[tuple[int, dict[str, str]]], mapping: Mapping,
-                      name: str, day: date, hours: Decimal | None = None) -> ImportResult:
+                      name: str, day: date, hours: Decimal | None = None,
+                      lineup_id: int | None = None) -> ImportResult:
         """Import a report as one show. Lines that were imported before are skipped."""
         parsed, errors = parse_report(rows, mapping)
         profile = self.profile(day)
@@ -194,7 +197,7 @@ class Store:
             fresh = [row for row in parsed if row.key not in known]
             if not fresh:
                 return ImportResult(None, 0, 0, 0, len(parsed), errors)
-            show = Show(name=name.strip() or day.isoformat(), day=day.isoformat(), hours=hours)
+            show = Show(name=name.strip() or day.isoformat(), day=day.isoformat(), hours=hours, lineup_id=lineup_id)
             db.add(show)
             db.flush()
             sales = [self._sale(row, show.id, profile, default_shipping, tax_pct) for row in fresh]
@@ -301,6 +304,19 @@ class Store:
         ]
         hours = [show.hours for show in self.shows() if show_id in (None, show.id)]
         return build_report(lines, sum(hours, ZERO) if hours and all(hours) else None)
+
+    def sell_through(self, show_id: int) -> tuple[int, int] | None:
+        """Cards of the lineup that sold in this show, and cards in the lineup. None without a lineup."""
+        with self._session() as db:
+            show = db.get(Show, show_id)
+            if show.lineup_id is None:
+                return None
+            planned = db.exec(select(LineupItem.card_id).where(LineupItem.lineup_id == show.lineup_id)).all()
+        lines: dict[int, list[tuple[str, Decimal]]] = {card_id: [] for card_id in planned}
+        for sale in self.sales(show_id):
+            if sale.card_id in lines:
+                lines[sale.card_id].append((sale.kind, sale.price))
+        return sum(is_sold(card_lines) for card_lines in lines.values()), len(planned)
 
     def drift(self, show_id: int) -> Drift | None:
         """Real fees against the profile of that day. Estimated fees prove nothing, so they are left out."""
