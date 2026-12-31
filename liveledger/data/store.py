@@ -29,6 +29,9 @@ DEFAULTS = {
     "tolerance": "0.05",
     "retention_days": "0",  # 0 = keep buyer names
     "report_mapping": "{}",
+    "ledger_mapping": "{}",
+    "overlay": "off",
+    "overlay_port": "8765",
 }
 EXPORT_COLUMNS = {
     "Item ID": "item_id", "Name": "name", "Set": "set_name", "Number": "number", "Category": "category",
@@ -49,6 +52,7 @@ class ImportResult:
 class Store:
     def __init__(self, folder: Path):
         folder.mkdir(parents=True, exist_ok=True)
+        self.overlay_css = folder / "overlay.css"
         self.fee_file = folder / "fees.yaml"
         if not self.fee_file.exists():
             self.fee_file.write_bytes(DEFAULT_FEES.read_bytes())
@@ -304,6 +308,10 @@ class Store:
         ]
         hours = [show.hours for show in self.shows() if show_id in (None, show.id)]
         return build_report(lines, sum(hours, ZERO) if hours and all(hours) else None)
+
+    def show_reports(self) -> list[tuple[Show, ShowReport]]:
+        """Every show with its own report, newest first."""
+        return [(show, self.report(show.id)) for show in self.shows()]
 
     def sell_through(self, show_id: int) -> tuple[int, int] | None:
         """Cards of the lineup that sold in this show, and cards in the lineup. None without a lineup."""

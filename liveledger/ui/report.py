@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
@@ -18,8 +20,8 @@ class ReportTab(QWidget):
         self.notes.setTextFormat(Qt.TextFormat.PlainText)
         self.totals = {name: QLabel() for name in
                        ("Profit", "Revenue", "Whatnot fees", "Tips and other", "Cost of cards", "Profit per hour",
-                        "Sold from lineup")}
-        form = QFormLayout()
+                        "Sold from lineup", "Average profit per show")}
+        self.form = form = QFormLayout()
         for name, label in self.totals.items():
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             form.addRow(name, label)
@@ -29,6 +31,8 @@ class ReportTab(QWidget):
         self.totals["Profit"].setFont(bold)
         self.categories = Table(["Category", "Profit"], "Profit per category")
         self.items = Table(["Card", "Category", "Sold for", "Fees", "Cost", "Profit"], "Profit per card, best first")
+        self.shows = Table(["Show", "Date", "Cards sold", "Revenue", "Profit", "Profit per hour", "Sold from lineup",
+                            "Without card"], "Shows compared")
         head = QHBoxLayout()
         head.addLayout(form, 1)
         head.addWidget(self.categories, 1)
@@ -36,6 +40,7 @@ class ReportTab(QWidget):
         layout.addWidget(self.show_box)
         layout.addWidget(self.notes)
         layout.addLayout(head, 1)
+        layout.addWidget(self.shows, 1)
         layout.addWidget(self.items, 2)
 
     def refresh(self) -> None:
@@ -62,6 +67,7 @@ class ReportTab(QWidget):
         self.totals["Sold from lineup"].setText(f"{sold[0]} of {sold[1]} cards" if sold else "not known (no lineup chosen)")
         for label, value in zip(self.totals.values(), values):
             label.setText("not known (no hours entered)" if value is None else show_money(value, currency))
+        self._fill_shows(show_id is None, money)
         self.categories.fill([(None, [name, money(profit)]) for name, profit in report.by_category.items()])
         self.items.fill([
             (None, [i.title, i.category, money(i.price), money(i.fee), money(i.cost), money(i.profit)]) for i in report.items
@@ -91,3 +97,25 @@ class ReportTab(QWidget):
                 notes.append("Some fees were not in the file and are estimated from your fee profile.")
         self.notes.setText("\n".join(notes))
         self.notes.setVisible(bool(notes))
+
+    def _fill_shows(self, visible: bool, money) -> None:
+        """Compare the shows with each other. Only for all shows together."""
+        average = self.totals["Average profit per show"]
+        self.shows.setVisible(visible)
+        self.form.setRowVisible(average, visible)
+        self.form.setRowVisible(self.totals["Sold from lineup"], not visible)
+        if not visible:
+            return
+        reports = self._store.show_reports()
+        rows = []
+        for show, report in reports:
+            sold = self._store.sell_through(show.id)
+            count = sum(item.price > 0 for item in report.items)
+            rows.append((None, [
+                show.name, show.day, (str(count), Decimal(count)), money(report.revenue), money(report.profit),
+                "" if report.profit_per_hour is None else money(report.profit_per_hour),
+                (f"{sold[0]} of {sold[1]}", Decimal(sold[0]) / sold[1]) if sold and sold[1] else "",
+                (str(report.unmatched), Decimal(report.unmatched)),
+            ]))
+        self.shows.fill(rows)
+        average.setText(money(sum(report.profit for _, report in reports) / len(reports))[0] if reports else "-")

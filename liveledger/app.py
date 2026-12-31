@@ -1,10 +1,12 @@
 """Start the app. --self-test runs the demo data through the whole app in a temporary folder."""
 
 import argparse
+import json
 import logging
 import os
 import sys
 import tempfile
+import urllib.request
 from datetime import date
 from decimal import Decimal
 from logging.handlers import RotatingFileHandler
@@ -14,9 +16,12 @@ from platformdirs import user_data_path
 from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from .core.importer import CARD_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
+from .core.importer import CARD_FIELDS, LEDGER_FIELDS, REPORT_FIELDS, guess_mapping, read_csv
+from .core.reconcile import TO_CHECK
+from .data.ledger import Ledger
 from .data.lineups import Lineups
 from .data.store import Store
+from .demo_data import load_demo
 from .ui.main_window import MainWindow
 
 DEMO = Path(__file__).parent / "demo"
@@ -48,6 +53,22 @@ def self_test(folder: Path) -> None:
         result = store.import_report(rows, guess_mapping(headers, REPORT_FIELDS), "Self-test", date(2026, 11, 14),
                                      lineup_id=lineup)
         assert (result.matched, result.review) == (4, 1), result
+        headers, rows = read_csv((DEMO / "ledger.csv").read_bytes())
+        ledger = Ledger(store)
+        assert ledger.import_lines(rows, guess_mapping(headers, LEDGER_FIELDS)).added == 8
+        assert len([o for o in ledger.check().orders if o.result in TO_CHECK]) == 3
+        from websockets.sync.client import connect
+
+        from .overlay.server import Overlay
+
+        overlay = Overlay(store.overlay_css)
+        overlay.start(0)
+        address = f"127.0.0.1:{overlay.port}"
+        with connect(f"ws://{address}/ws", origin=f"http://{address}", proxy=None) as client:
+            assert json.loads(client.recv(timeout=5))["live"] is False
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://{address}/", timeout=5) as page:
+            assert b"LiveLedger overlay" in page.read()
+        overlay.stop()
         window = MainWindow(store)
         window.show()
         QApplication.processEvents()
@@ -55,6 +76,10 @@ def self_test(folder: Path) -> None:
         assert window.report.totals["Sold from lineup"].text() == "3 of 6 cards"
         assert lineups.state(lineup).revenue == 80
         window.close()
+        demo = Store(folder / "demo")
+        load_demo(demo)
+        assert len(demo.shows()) == 3
+        demo.close()
     finally:
         store.close()
 
@@ -62,6 +87,7 @@ def self_test(folder: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="LiveLedger")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--demo", action="store_true", help="try the app with made-up data; nothing is kept")
     parser.add_argument("--data-dir", type=Path, default=None)
     args = parser.parse_args()
 
@@ -71,6 +97,18 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as folder:
             self_test(Path(folder))
         return 0
+
+    if args.demo:
+        app = QApplication(sys.argv[:1])
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(Path(folder))
+            load_demo(store)
+            window = MainWindow(store)
+            window.setWindowTitle("LiveLedger - demo, nothing is kept")
+            window.show()
+            code = app.exec()
+            store.close()
+        return code
 
     app = QApplication(sys.argv[:1])
     folder = args.data_dir or user_data_path("LiveLedger", appauthor=False)

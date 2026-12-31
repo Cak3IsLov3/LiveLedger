@@ -96,3 +96,15 @@ class LiveEvent(SQLModel, table=True):
     kind: str
     at: str
     data: str  # JSON
+
+
+class LedgerLine(SQLModel, table=True):
+    __tablename__ = "ledger_line"
+    id: int | None = Field(default=None, primary_key=True)
+    key: str
+    created: str  # as Whatnot writes it, only shown
+    kind: str
+    order_id: str
+    message: str
+    amount: Decimal = Field(sa_type=Money)
+    completed: bool
