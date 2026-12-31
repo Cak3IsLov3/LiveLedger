@@ -1,6 +1,7 @@
-"""Real profit per card, per category and per show."""
+"""Real profit per item, per category and per show."""
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -18,7 +19,9 @@ class Line:
     net: Decimal | None = None  # what Whatnot says it paid; includes costs that are not fees
     card_id: int | None = None
     category: str = ""
-    cost: Decimal = ZERO
+    cost: Decimal = ZERO  # for one piece
+    quantity: int = 1
+    order_id: str = ""
 
     @property
     def earned(self) -> Decimal:
@@ -29,6 +32,7 @@ class Line:
 class ItemResult:
     title: str
     category: str
+    quantity: int  # sold and not returned
     price: Decimal
     fee: Decimal
     cost: Decimal
@@ -49,10 +53,26 @@ class ShowReport:
     profit_per_hour: Decimal | None
 
 
-def is_sold(lines: list[tuple[str, Decimal]]) -> bool:
-    """From a card's (kind, price) lines: sold, unless the refunds cancel the sale price."""
-    kinds = [kind for kind, _ in lines]
-    return "sale" in kinds and ("refund" not in kinds or sum((price for _, price in lines), ZERO) > 0)
+def units_sold(lines: Iterable) -> int:
+    """Pieces of one item that stayed sold. Takes anything with a kind, price, quantity and order_id.
+
+    A refund of the full price returns its sale. A smaller refund is a discount, so that sale stays sold.
+    """
+    orders: dict[str, list] = defaultdict(list)
+    for line in lines:
+        orders[line.order_id].append(line)
+    total = 0
+    for order in orders.values():
+        sales = [line for line in order if line.kind == "sale"]
+        refunds = [line for line in order if line.kind == "refund"]
+        if refunds and sum((line.price for line in order), ZERO) <= 0:
+            continue
+        for refund in refunds:
+            returned = next((sale for sale in sales if sale.price == -refund.price), None)
+            if returned is not None:
+                sales.remove(returned)
+        total += sum(sale.quantity for sale in sales)
+    return total
 
 
 def build_report(lines: list[Line], hours: Decimal | None = None) -> ShowReport:
@@ -63,9 +83,10 @@ def build_report(lines: list[Line], hours: Decimal | None = None) -> ShowReport:
 
     items = []
     for card_lines in cards.values():
-        cost = card_lines[0].cost if is_sold([(l.kind, l.price) for l in card_lines]) else ZERO
+        quantity = units_sold(card_lines)
+        cost = card_lines[0].cost * quantity
         items.append(ItemResult(
-            title=card_lines[0].title, category=card_lines[0].category or "No category",
+            title=card_lines[0].title, category=card_lines[0].category or "No category", quantity=quantity,
             price=sum((l.price for l in card_lines), ZERO), fee=sum((l.fee for l in card_lines), ZERO),
             cost=cost, profit=sum((l.earned for l in card_lines), ZERO) - cost,
         ))

@@ -55,7 +55,7 @@ def test_one_card_is_never_given_to_two_sales():
 
 
 def test_id_of_a_sold_card_goes_to_review():
-    sold = CardRef(1, "LL-0001", PSA9.description, sold=True)
+    sold = CardRef(1, "LL-0001", PSA9.description, left=0)
     assert one("Emberfox LL-0001", [sold, WHALE]).method == "review"
 
 

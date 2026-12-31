@@ -4,15 +4,16 @@ from decimal import Decimal
 
 from PySide6.QtCore import QDate, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDateEdit, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDateEdit, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from ..core.importer import REPORT_FIELDS, REPORT_REQUIRED, Mapping
 from ..data.lineups import Lineups
+from ..data.models import Sale
 from ..data.store import ImportResult, Store
 from .common import MappingDialog, Table, button, choose_csv, confirm, errors_text, read_amount, show_money, warn
 
-METHODS = {"exact": "item ID", "manual": "by you", "review": "needs review", "none": "no card"}
+METHODS = {"exact": "item ID", "manual": "by you", "review": "needs review", "none": "no item"}
 
 
 class ReportDialog(MappingDialog):
@@ -67,10 +68,13 @@ class SalesTab(QWidget):
         self.show_box.currentIndexChanged.connect(self._fill)
         self.only_review = QCheckBox("Only sales that need review")
         self.only_review.toggled.connect(self._fill)
-        self.table = Table(["Title", "Buyer", "Price", "Fees", "Card", "Matched by"], "Sales")
+        self.table = Table(["Title", "Buyer", "Quantity", "Price", "Fees", "Item", "Matched by"], "Sales")
         self.table.itemSelectionChanged.connect(self._load_candidates)
         self.card_box = QComboBox()
-        self.card_box.setAccessibleName("Card for the selected sale")
+        self.card_box.setAccessibleName("Item for the selected sale")
+        self.quantity = QSpinBox()
+        self.quantity.setRange(1, 9999)
+        self.quantity.setAccessibleName("Pieces in the selected sale")
         self.status = QLabel()
 
         top = QHBoxLayout()
@@ -80,10 +84,12 @@ class SalesTab(QWidget):
         top.addWidget(button("Delete buyer names", self.delete_buyers))
         top.addWidget(button("Delete show", self.delete_show))
         bottom = QHBoxLayout()
-        bottom.addWidget(QLabel("Card for the selected sale"))
+        bottom.addWidget(QLabel("Item for the selected sale"))
         bottom.addWidget(self.card_box, 1)
+        bottom.addWidget(QLabel("Pieces"))
+        bottom.addWidget(self.quantity)
         self.actions = [
-            button("Use this card", lambda: self._assign(self.card_box.currentData(), "manual")),
+            button("Use this item", lambda: self._assign(self.card_box.currentData(), "manual", self.quantity.value())),
             button("Not in inventory", lambda: self._assign(None, "none")),
             button("Undo match", lambda: self._assign(None, "review")),
         ]
@@ -122,7 +128,7 @@ class SalesTab(QWidget):
                 method = "refund" if sale.kind == "refund" else ""
             fee = show_money(sale.fee, currency) + (" (estimate)" if sale.fee_estimated else "")
             rows.append((sale.id, [
-                sale.title, sale.buyer, (show_money(sale.price, currency), sale.price), (fee, sale.fee),
+                sale.title, sale.buyer, (str(sale.quantity), Decimal(sale.quantity)), (show_money(sale.price, currency), sale.price), (fee, sale.fee),
                 f"{card.item_id}  {card.description}" if card else "", method,
             ]))
         self.table.fill(rows)
@@ -141,14 +147,24 @@ class SalesTab(QWidget):
         if can_match:
             for card, score in self._store.candidates(sale):
                 self.card_box.addItem(f"{card.item_id}  {card.description}  ({score}%)", card.id)
+            if sale.card_id is not None:  # a sold out item is no candidate, but its own sale can still change
+                self._select_own(sale)
+        self.quantity.setValue(sale.quantity if can_match else 1)
+        self.quantity.setEnabled(can_match)
         self.card_box.setEnabled(can_match)
         for action in self.actions:
             action.setEnabled(can_match)
         self.actions[0].setEnabled(can_match and self.card_box.count() > 0)
 
-    def _assign(self, card_id: int | None, method: str) -> None:
+    def _select_own(self, sale: Sale) -> None:
+        if self.card_box.findData(sale.card_id) < 0:
+            card = next(card for card in self._store.cards() if card.id == sale.card_id)
+            self.card_box.insertItem(0, f"{card.item_id}  {card.description}", card.id)
+        self.card_box.setCurrentIndex(self.card_box.findData(sale.card_id))
+
+    def _assign(self, card_id: int | None, method: str, quantity: int | None = None) -> None:
         try:
-            self._store.assign(self.table.current_id(), card_id, method)
+            self._store.assign(self.table.current_id(), card_id, method, quantity)
         except ValueError as error:
             warn(self, error)
         self.changed.emit()
@@ -190,6 +206,6 @@ class SalesTab(QWidget):
 
     def delete_show(self) -> None:
         show_id = self.show_box.currentData()
-        if show_id is not None and confirm(self, "Delete this show and its sales? Its cards go back in stock."):
+        if show_id is not None and confirm(self, "Delete this show and its sales? Its items go back in stock."):
             self._store.delete_show(show_id)
             self.changed.emit()

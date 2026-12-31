@@ -1,15 +1,17 @@
+from io import BytesIO
 from pathlib import Path
 
+import segno
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QWidget,
 )
 
 from ..data.store import Store
-from .common import button, read_amount, warn
+from .common import button, confirm, read_amount, warn
 
-WHOLE = ("retention_days", "overlay_port")
+WHOLE = ("retention_days", "overlay_port", "remote_port")
 NUMBERS = {
     "margin_pct": "Target margin (% of the item price)",
     "shipping": "Default shipping the buyer pays",
@@ -17,6 +19,7 @@ NUMBERS = {
     "tolerance": "Fee difference that gives a warning",
     "retention_days": "Delete buyer names after this many days (0 = keep)",
     "overlay_port": "Overlay port",
+    "remote_port": "Remote port",
 }
 
 
@@ -33,21 +36,36 @@ class SettingsTab(QWidget):
         form = QFormLayout(self)
         form.addRow("Fee profile", self.profile_box)
         form.addRow("Rates today", self.rates)
-        self.overlay = QCheckBox("Show the live card in OBS")
+        self.overlay = QCheckBox("Show the live item in OBS")
         self.overlay_help = QLabel()
         self.overlay_help.setWordWrap(True)
         self.overlay_help.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.remote = QCheckBox("Control the live show from an iPad or phone")
+        self.remote_help = QLabel()
+        self.remote_help.setWordWrap(True)
+        self.remote_help.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.remote_code = QLabel()
+        self.remote_code.setAccessibleName("QR code with the address for your iPad or phone")
+        self.new_code = button("New code", self.renew_code)
         for key, label in NUMBERS.items():
             if key == "overlay_port":
                 form.addRow("Overlay", self.overlay)
+            elif key == "remote_port":
+                form.addRow("", self.overlay_help)
+                form.addRow("Remote", self.remote)
             form.addRow(label, self.inputs[key])
-        form.addRow("", self.overlay_help)
+        scan = QHBoxLayout()
+        scan.addWidget(self.remote_code)
+        scan.addWidget(self.remote_help, 1)
+        form.addRow("", scan)
+        self.show_remote(None)
         buttons = QHBoxLayout()
         buttons.addWidget(button("Save", self.save))
         buttons.addWidget(button("Open fee file", self.open_fees))
         buttons.addWidget(button("Reload fee file", self.reload_fees))
         self.style_button = button("Open overlay style", lambda: self._open(self._store.overlay_css))
         buttons.addWidget(self.style_button)
+        buttons.addWidget(self.new_code)
         buttons.addStretch()
         form.addRow(buttons)
 
@@ -60,9 +78,10 @@ class SettingsTab(QWidget):
         on = self._store.get("overlay") == "on"
         self.overlay.setChecked(on)
         self.style_button.setEnabled(on)
+        self.remote.setChecked(self._store.get("remote") == "on")
         self.overlay_help.setText(
             f"In OBS, add a Browser source with the address http://127.0.0.1:{self._store.get('overlay_port')}/ and the "
-            "width and height of your canvas. Portrait and landscape both work. Viewers see the card, the next cards and "
+            "width and height of your canvas. Portrait and landscape both work. Viewers see the item, the next items and "
             "the goal bar, never your cost, floor price or profit." if on
             else "Off. Turn it on and save to get the address for OBS."
         )
@@ -79,8 +98,12 @@ class SettingsTab(QWidget):
             values = {key: read_amount(box.text(), NUMBERS[key]) for key, box in self.inputs.items()}
             if values["retention_days"] % 1 or values["retention_days"] > 36500:
                 raise ValueError("Use a whole number of days, at most 36500")
-            if values["overlay_port"] % 1 or not 1024 <= values["overlay_port"] <= 65535:
-                raise ValueError("The overlay port must be a whole number from 1024 to 65535")
+            for key in ("overlay_port", "remote_port"):
+                if values[key] % 1 or not (1024 <= values[key] <= 65535 or (key, values[key]) == ("remote_port", 80)):
+                    also = "80 or " if key == "remote_port" else ""
+                    raise ValueError(f"{NUMBERS[key]} must be {also}a whole number from 1024 to 65535")
+            if values["overlay_port"] == values["remote_port"]:
+                raise ValueError("The overlay and the remote need different ports")
             if values["margin_pct"] >= 100:
                 raise ValueError("The margin must be below 100%")
         except ValueError as error:
@@ -89,9 +112,33 @@ class SettingsTab(QWidget):
         for key, value in values.items():
             self._store.put(key, str(int(value)) if key in WHOLE else str(value))
         self._store.put("overlay", "on" if self.overlay.isChecked() else "off")
+        self._store.put("remote", "on" if self.remote.isChecked() else "off")
         self._store.put("profile", self.profile_box.currentText())
         self.changed.emit()
         QMessageBox.information(self, "LiveLedger", "Settings saved. Buyer names are cleaned up when the app starts.")
+
+    def show_remote(self, url: str | None, address: str = "", code: str = "") -> None:
+        """The QR code holds the secret, so it is only on screen while the remote runs."""
+        self.remote_code.setVisible(url is not None)
+        self.new_code.setEnabled(url is not None)
+        if url is None:
+            self.remote_help.setText("Off. Turn it on and save to get a QR code for your iPad or phone.")
+            return
+        image = BytesIO()
+        segno.make(url, error="m").save(image, kind="png", scale=4, border=4)
+        picture = QPixmap()
+        picture.loadFromData(image.getvalue())
+        self.remote_code.setPixmap(picture)
+        self.remote_help.setText(
+            f"Scan this with the camera of your iPad or phone, or open {address} there and type the code {code[:4]}-{code[4:]}. It must be on the same network as this PC. Allow private "
+            "networks if Windows asks. Anyone in your network with this code can control the show, so do not show it on "
+            "stream. The connection is not encrypted: use it on your own network only. The button New code locks out every device."
+        )
+
+    def renew_code(self) -> None:
+        if confirm(self, "Make a new code? Devices that use the old one stop working until they scan the new one."):
+            self._store.put("remote_token", "")
+            self.changed.emit()
 
     def open_fees(self) -> None:
         self._open(self._store.fee_file)

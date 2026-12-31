@@ -2,13 +2,15 @@
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from rapidfuzz import fuzz, utils
 
 AUTO_SCORE = 90
 AUTO_GAP = 8  # the best card must beat the second one by this much
 MIN_WORDS = 3  # "Charizard" alone fits every Charizard title
+# A box is not a pack, and a lot is not one piece, however much the rest of the title looks alike.
+SIZE_WORDS = {"booster", "box", "boxes", "pack", "packs", "case", "cases", "display", "bundle", "blister", "tin", "lot", "etb"}
 
 
 @dataclass(frozen=True)
@@ -16,13 +18,14 @@ class CardRef:
     id: int
     item_id: str
     description: str  # name, set, number and grade
-    sold: bool = False
+    left: int = 1  # pieces that can still be sold
 
 
 @dataclass(frozen=True)
 class SaleRef:
     title: str
     sku: str = ""
+    quantity: int = 1
 
 
 @dataclass(frozen=True)
@@ -52,33 +55,45 @@ def _exact(sale: SaleRef, cards: list[CardRef]) -> list[CardRef]:
 def rank(title: str, cards: list[CardRef], limit: int = 5) -> list[tuple[int, int]]:
     scored = [
         (card.id, round(fuzz.token_set_ratio(title, card.description, processor=utils.default_process)))
-        for card in cards if not card.sold
+        for card in cards if card.left > 0
     ]
     return sorted(scored, key=lambda pair: -pair[1])[:limit]
 
 
+def _words(text: str) -> set[str]:
+    return set(utils.default_process(text).split())
+
+
 def _safe_guess(title: str, card: CardRef) -> bool:
-    """Every number on the card must be in the title, so a PSA 10 never becomes a PSA 9."""
+    """Every number on the card must be in the title, so a PSA 10 never becomes a PSA 9. Size words must be the same."""
     numbers = set(re.findall(r"\d+", card.description))
+    if SIZE_WORDS & _words(title) != SIZE_WORDS & _words(card.description):
+        return False
     return len(card.description.split()) >= MIN_WORDS and numbers <= set(re.findall(r"\d+", title))
 
 
 def match_sales(sales: list[SaleRef], cards: list[CardRef]) -> list[Match]:
-    """One result per sale, in order. A card is given to at most one sale."""
-    by_id = {card.id: card for card in cards}
+    """One result per sale, in order. A card never gets more sales than there are pieces left."""
     exact = [_exact(sale, cards) for sale in sales]
-    claims = Counter(found[0].id for found in exact if len(found) == 1)
+    claims: Counter[int] = Counter()
+    for sale, found in zip(sales, exact):
+        if len(found) == 1:
+            claims[found[0].id] += sale.quantity
     results: list[Match | None] = [None] * len(sales)
     for index, found in enumerate(exact):
         if not found:
             continue
-        if len(found) == 1 and not found[0].sold and claims[found[0].id] == 1:
+        if len(found) == 1 and claims[found[0].id] <= found[0].left:
             results[index] = Match(found[0].id, "exact", 100)
-        else:  # two IDs, an already sold card, or two sales with one ID
-            results[index] = Match(None, "review", 0, [(c.id, 100) for c in found if not c.sold])
+        else:  # two IDs, or more sales with this ID than pieces left
+            results[index] = Match(None, "review", 0, [(c.id, 100) for c in found if c.left > 0])
 
-    taken = {match.card_id for match in results if match}
-    free = [card for card in cards if card.id not in taken]
+    taken: Counter[int] = Counter()
+    for sale, match in zip(sales, results):
+        if match and match.card_id is not None:
+            taken[match.card_id] += sale.quantity
+    free = [replace(card, left=card.left - taken[card.id]) for card in cards if card.left > taken[card.id]]
+    by_id = {card.id: card for card in free}
     guesses: dict[int, tuple[int, int]] = {}
     for index, sale in enumerate(sales):
         if results[index]:
@@ -88,8 +103,10 @@ def match_sales(sales: list[SaleRef], cards: list[CardRef]) -> list[Match]:
         if ranked and ranked[0][1] >= AUTO_SCORE and _safe_guess(sale.title, by_id[ranked[0][0]]):
             if len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= AUTO_GAP:
                 guesses[index] = ranked[0]
-    wanted = Counter(card_id for card_id, _ in guesses.values())
+    wanted: Counter[int] = Counter()
+    for index, (card_id, _) in guesses.items():
+        wanted[card_id] += sales[index].quantity
     for index, (card_id, score) in guesses.items():
-        if wanted[card_id] == 1:
+        if wanted[card_id] <= by_id[card_id].left:
             results[index] = Match(card_id, "fuzzy", score, results[index].candidates)
     return results

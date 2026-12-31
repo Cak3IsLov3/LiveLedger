@@ -100,6 +100,6 @@ class PayoutsTab(QWidget):
         QMessageBox.information(self, "LiveLedger", message)
 
     def delete(self) -> None:
-        if confirm(self, "Delete all imported ledger lines? Your shows and cards stay as they are."):
+        if confirm(self, "Delete all imported ledger lines? Your shows and items stay as they are."):
             self._ledger.clear()
             self.changed.emit()

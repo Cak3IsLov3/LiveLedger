@@ -49,6 +49,14 @@ MIGRATIONS = [
         order_id TEXT NOT NULL, message TEXT NOT NULL, amount TEXT NOT NULL, completed INTEGER NOT NULL
     );
     """,
+    # 5: more than one of the same item, for sealed products and supplies
+    """
+    ALTER TABLE card ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE card ADD COLUMN sold INTEGER NOT NULL DEFAULT 0;
+    UPDATE card SET sold = 1 WHERE status = 'sold';
+    ALTER TABLE sale ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE lineup_item ADD COLUMN quantity INTEGER NOT NULL DEFAULT 1;
+    """,
 ]
 
 

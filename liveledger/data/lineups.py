@@ -19,6 +19,7 @@ class PlannedCard:
     card: Card
     start_price: Decimal
     floor: Decimal | None
+    quantity: int = 1
 
     @property
     def under_floor(self) -> bool:
@@ -75,10 +76,10 @@ class Lineups:
         with self._session() as db:
             items = self._items(db, lineup_id)
             cards = [db.get(Card, item.card_id) for item in items]
-        return [PlannedCard(card, item.start_price, self._floor(card)) for item, card in zip(items, cards)]
+        return [PlannedCard(card, item.start_price, self._floor(card), item.quantity) for item, card in zip(items, cards)]
 
     def add(self, lineup_id: int, card_ids: list[int]) -> None:
-        """New cards go to the end and start at their floor price."""
+        """New items go to the end, with every piece in stock and their floor price as start price."""
         with self._session() as db:
             self._check_not_started(db, lineup_id)
             items = self._items(db, lineup_id)
@@ -88,7 +89,8 @@ class Lineups:
                 if card.status != "in stock":
                     raise ValueError(f"{card.item_id} is {card.status}")
                 card.status = "in lineup"
-                db.add(LineupItem(lineup_id=lineup_id, card_id=card_id, position=number, start_price=self._floor(card) or ZERO))
+                db.add(LineupItem(lineup_id=lineup_id, card_id=card_id, position=number,
+                                  start_price=self._floor(card) or ZERO, quantity=card.left))
             db.commit()
 
     def remove(self, lineup_id: int, card_id: int) -> None:
@@ -115,11 +117,26 @@ class Lineups:
             self._item(db, lineup_id, card_id).start_price = price
             db.commit()
 
+    def set_quantity(self, lineup_id: int, card_id: int, quantity: int) -> None:
+        with self._session() as db:
+            self._check_not_started(db, lineup_id)
+            left = db.get(Card, card_id).left
+            if not 1 <= quantity <= left:
+                raise ValueError(f"Choose a quantity from 1 to {left}, which is what you have in stock")
+            self._item(db, lineup_id, card_id).quantity = quantity
+            db.commit()
+
     # Live
 
     def state(self, lineup_id: int) -> LiveState | None:
         with self._session() as db:
             return replay(self._events(db, lineup_id))
+
+    def version(self, lineup_id: int) -> int:
+        """Changes with every action in the show."""
+        with self._session() as db:
+            events = self._events(db, lineup_id)
+            return events[-1].id if events else 0
 
     def running(self) -> int | None:
         """The show that has started and not ended, also after a crash or restart."""
@@ -130,10 +147,13 @@ class Lineups:
             raise ValueError("Another show is still running. End that one first.")
         planned = self.planned(lineup_id)
         if not planned:
-            raise ValueError("Add cards to the lineup first")
-        if sold := [p.card.item_id for p in planned if p.card.status == "sold"]:
-            raise ValueError(f"Already sold, remove from the lineup: {', '.join(sold)}")
-        items = [LiveItem(p.card.id, p.card.description, p.card.cost, p.start_price, p.floor) for p in planned]
+            raise ValueError("Add items to the lineup first")
+        if short := [f"{p.card.item_id} ({p.card.left} left)" for p in planned if p.quantity > p.card.left]:
+            raise ValueError(f"Not enough in stock, change the lineup: {', '.join(short)}")
+        items = [
+            LiveItem(p.card.id, p.card.description, p.card.cost, p.start_price, p.floor, quantity=p.quantity, stock=p.card.left)
+            for p in planned
+        ]
         with self._session() as db:
             self._check_not_started(db, lineup_id)
             goal = db.get(Lineup, lineup_id).goal
@@ -141,6 +161,7 @@ class Lineups:
             db.commit()
 
     def sell(self, lineup_id: int, card_id: int, price: Decimal) -> None:
+        """One piece. An item with more pieces stays up until the last one."""
         with self._session() as db:
             self._check_waiting(db, lineup_id, card_id)
             card = db.get(Card, card_id)
@@ -157,21 +178,21 @@ class Lineups:
             db.commit()
 
     def select(self, lineup_id: int, card_id: int) -> None:
-        """Show this card now. A card that did not sell can be put up again."""
+        """Show this item now. An item that did not sell can be put up again."""
         with self._session() as db:
             item = self._live_item(db, lineup_id, card_id)
             if item.status == "sold":
-                raise ValueError("This card is already sold. Use undo if that was a mistake.")
+                raise ValueError("This item is already sold. Use undo if that was a mistake.")
             self._append(db, lineup_id, "select", {"card_id": card_id})
             db.commit()
 
     def end(self, lineup_id: int) -> None:
-        """Unsold cards go back in stock. Sold cards wait for the report, which has the real price."""
+        """Items with pieces left go back in stock. The rest wait for the report, which has the real price."""
         with self._session() as db:
             state = self._running_state(db, lineup_id)
             self._append(db, lineup_id, "end", {})
             for item in state.items:
-                if item.status != "sold":
+                if item.sold < item.stock:
                     self._set_status(db, item.card_id, "in stock")
             db.commit()
 
@@ -190,12 +211,12 @@ class Lineups:
             was_ended = replay(events).ended
             self._append(db, lineup_id, "undo", {"target": target})
             state = replay(self._events(db, lineup_id))
-            unsold = [item.card_id for item in state.items if item.status != "sold"]
+            unsold = [item.card_id for item in state.items if item.sold < item.stock]
             if was_ended and not state.ended:  # the show is open again and needs its cards back
                 if self.running() is not None:
                     raise ValueError("Another show is running now, so this one stays ended")
                 if any(db.get(Card, card_id).status != "in stock" for card_id in unsold):
-                    raise ValueError("Some of these cards are sold or in another lineup now, so this show stays ended")
+                    raise ValueError("Some of these items are sold or in another lineup now, so this show stays ended")
                 for card_id in unsold:
                     self._set_status(db, card_id, "in lineup")
             elif state.ended and not was_ended:
@@ -233,7 +254,7 @@ class Lineups:
         """Cards that are 'in lineup' because of this lineup."""
         state = replay(self._events(db, lineup_id))
         if state and state.ended:
-            return [item.card_id for item in state.sold]
+            return [item.card_id for item in state.items if item.sold >= item.stock]
         return [item.card_id for item in self._items(db, lineup_id)]
 
     def _check_not_started(self, db: Session, lineup_id: int) -> None:
@@ -251,4 +272,4 @@ class Lineups:
 
     def _check_waiting(self, db: Session, lineup_id: int, card_id: int) -> None:
         if self._live_item(db, lineup_id, card_id).status != "waiting":
-            raise ValueError("This card is already done")
+            raise ValueError("This item is already done")

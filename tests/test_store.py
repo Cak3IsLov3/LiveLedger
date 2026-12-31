@@ -38,7 +38,7 @@ def status(store, item_id):
 
 
 def test_demo_show_from_file_to_profit(store):
-    assert add_cards(store) == (6, [])
+    assert add_cards(store) == (7, [])
     result = add_report(store, hours=D(2))
     assert (result.added, result.matched, result.review, result.errors) == (7, 4, 1, [])
 
@@ -75,7 +75,7 @@ def test_review_assign_and_undo(store):
     assert store.report(show).unmatched == 0
 
     other = next(s for s in store.sales(show) if s.method == "exact")
-    with pytest.raises(ValueError, match="already sold"):
+    with pytest.raises(ValueError, match="Not enough"):
         store.assign(other.id, card.id)
     with pytest.raises(ValueError, match="has sales"):
         store.delete_card(card.id)
@@ -125,7 +125,7 @@ def test_inventory_import_reports_duplicates_per_row(store):
 def test_inventory_export_can_be_imported_again(store, tmp_path):
     add_cards(store)
     other = Store(tmp_path / "other")
-    assert add_cards(other, store.export_cards()) == (6, [])
+    assert add_cards(other, store.export_cards()) == (7, [])
     assert [c.model_dump() for c in other.cards()] == [c.model_dump() for c in store.cards()]
     other.close()
 
@@ -162,6 +162,7 @@ def test_old_database_is_upgraded_without_losing_rows(tmp_path):
     store = Store(tmp_path)
     card = store.cards()[0]
     assert (card.name, card.cost, card.shipping) == ("Old card", D("12.30"), None)
+    assert (card.quantity, card.left) == (1, 1)
     store.close()
     assert (tmp_path / "liveledger.db.bak-v1").exists()
 

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..core.importer import Mapping, RowError, guess_mapping, parse_money, read_csv
+from ..core.importer import Mapping, RowError, guess_mapping, parse_money, read_csv, whole
 
 SYMBOLS = {"EUR": "€", "USD": "$", "GBP": "£"}
 SORT_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -26,6 +26,13 @@ def read_amount(text: str, label: str) -> Decimal:
     if amount < 0:
         raise ValueError(f"{label} cannot be negative")
     return amount
+
+
+def read_quantity(text: str) -> int:
+    try:
+        return whole(parse_money(text))
+    except ValueError as error:
+        raise ValueError(f"Quantity: {error}") from error
 
 
 def button(text: str, action: Callable[[], object]) -> QPushButton:

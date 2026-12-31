@@ -1,6 +1,7 @@
-"""Small web server on this PC only. OBS shows its page as a browser source."""
+"""Small web servers. The overlay is for this PC only: OBS shows its page as a browser source."""
 
 import asyncio
+import logging
 import socket
 import threading
 import time
@@ -16,6 +17,7 @@ from ..core.show import LiveState
 HOST = "127.0.0.1"
 FILES = Path(__file__).parent
 NO_CACHE = {"Cache-Control": "no-store"}
+logging.getLogger("uvicorn.access").disabled = True  # the address can hold the remote's code
 
 
 def overlay_data(state: LiveState | None) -> dict:
@@ -31,12 +33,12 @@ def overlay_data(state: LiveState | None) -> dict:
     }
 
 
-class Overlay:
-    def __init__(self, css_file: Path):
-        self._css_file = css_file
-        if not css_file.exists():
-            css_file.write_bytes((FILES / "overlay.css").read_bytes())
-        self._data = overlay_data(None)
+class LocalServer:
+    """Runs in its own thread and sends its data to every connected page. Subclasses give the pages in _app."""
+
+    def __init__(self, data: dict):
+        self._data = data
+        self.host = HOST
         self._clients: set[WebSocket] = set()
         self._thread: threading.Thread | None = None
         self._server: uvicorn.Server | None = None
@@ -47,27 +49,28 @@ class Overlay:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def start(self, port: int) -> None:
+    def start(self, port: int, host: str = HOST) -> None:
         """Raises OSError when the port is taken. Port 0 picks a free one."""
         self.stop()
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            listener.bind((HOST, port))
+            listener.bind((host, port))
         except OSError:
             listener.close()
             raise
-        self.port = listener.getsockname()[1]
+        self.host, self.port = listener.getsockname()
         # log_config=None: the packaged app has no console, and uvicorn's own log setup needs one.
         self._server = uvicorn.Server(uvicorn.Config(
             self._app(), log_config=None, ws="websockets-sansio", lifespan="off", timeout_graceful_shutdown=2,
+            ws_max_size=4096,
         ))
-        self._thread = threading.Thread(target=lambda: asyncio.run(self._serve(listener)), name="overlay", daemon=True)
+        self._thread = threading.Thread(target=lambda: asyncio.run(self._serve(listener)), name=type(self).__name__, daemon=True)
         self._thread.start()
         deadline = time.monotonic() + 5
         while not self._server.started:
             if not self._thread.is_alive() or time.monotonic() > deadline:
                 self.stop()
-                raise OSError("The overlay server did not start")
+                raise OSError("The server did not start")
             time.sleep(0.01)
 
     def stop(self) -> None:
@@ -76,9 +79,8 @@ class Overlay:
             self._thread.join(5)
             self._thread = None
 
-    def publish(self, state: LiveState | None) -> None:
+    def send(self, data: dict) -> None:
         """Called from the app's own thread after every change."""
-        data = overlay_data(state)
         if data == self._data:
             return
         self._data = data
@@ -92,15 +94,37 @@ class Overlay:
     async def _broadcast(self) -> None:
         for client in list(self._clients):
             try:
-                await client.send_json(self._data)
+                await client.send_json(self._message())
             except (RuntimeError, WebSocketDisconnect):
                 self._clients.discard(client)
 
-    def _app(self) -> FastAPI:
+    def _message(self) -> dict:
+        return self._data
+
+    @staticmethod
+    def _new_app(hosts: list[str]) -> FastAPI:
         app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+        return app
+
+    def _app(self) -> FastAPI:
+        raise NotImplementedError
+
+
+class Overlay(LocalServer):
+    def __init__(self, css_file: Path):
+        super().__init__(overlay_data(None))
+        self._css_file = css_file
+        if not css_file.exists():
+            css_file.write_bytes((FILES / "overlay.css").read_bytes())
+
+    def publish(self, state: LiveState | None) -> None:
+        self.send(overlay_data(state))
+
+    def _app(self) -> FastAPI:
         # Other websites in your browser can reach 127.0.0.1 too. The host check stops them from
         # posing as this server, and the origin check stops them from reading the live data.
-        app.add_middleware(TrustedHostMiddleware, allowed_hosts=[HOST, "localhost"])
+        app = self._new_app([HOST, "localhost"])
         origins = {f"http://{host}:{self.port}" for host in (HOST, "localhost")}
 
         @app.get("/")

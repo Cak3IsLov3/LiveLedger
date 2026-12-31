@@ -116,11 +116,11 @@ def test_from_lineup_to_live_show_and_report(window, monkeypatch, qtbot):
     window.tabs.setCurrentWidget(lineup)
     lineup.create()
     lineup.add()
-    assert "Cards: 6. Start price under the floor: 0." in lineup.status.text()
+    assert "Pieces to sell: 16. Start price under the floor: 0." in lineup.status.text()
     lineup.table.selectRow(1)
     lineup.price.setText("1")
     lineup.price_button.click()
-    assert lineup.table.item(1, 5).text() == "under floor"
+    assert lineup.table.item(1, 6).text() == "under floor"
     lineup.goal.setText("100")
     lineup.goal.editingFinished.emit()
     lineup.start()
@@ -135,15 +135,15 @@ def test_from_lineup_to_live_show_and_report(window, monkeypatch, qtbot):
     live.price.setText("5")
     answers.append(QMessageBox.StandardButton.No)
     live.sell()  # under the floor and not confirmed
-    assert live.totals["Sold"].text() == "1 of 6"
+    assert live.totals["Sold"].text() == "1 of 16"
     answers.append(QMessageBox.StandardButton.Yes)
     live.sell()
-    assert live.totals["Sold"].text() == "2 of 6"
+    assert live.totals["Sold"].text() == "2 of 16"
 
     live.undo_button.click()
-    assert live.totals["Sold"].text() == "1 of 6"
+    assert live.totals["Sold"].text() == "1 of 16"
     live.redo_button.click()
-    assert live.totals["Sold"].text() == "2 of 6"
+    assert live.totals["Sold"].text() == "2 of 16"
     live.no_sale_button.click()
     live.table.selectRow(2)
     live.jump()
@@ -161,7 +161,7 @@ def test_from_lineup_to_live_show_and_report(window, monkeypatch, qtbot):
     monkeypatch.setattr(ReportDialog, "exec", lambda self: self.lineup.setCurrentIndex(1) or True)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(DEMO / "livestream_report.csv"), ""))
     window.sales.import_report()
-    assert window.report.totals["Sold from lineup"].text() == "3 of 6 cards"
+    assert window.report.totals["Sold from lineup"].text() == "3 of 16 items"
 
 
 def test_payouts_tab(window, monkeypatch):
