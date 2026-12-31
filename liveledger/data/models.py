@@ -20,6 +20,8 @@ class Money(TypeDecorator):
 
 # The tables themselves are created in migrations.py; these classes only map them.
 class Card(SQLModel, table=True):
+    """One inventory item: a single card, or a product you have several of."""
+
     id: int | None = Field(default=None, primary_key=True)
     item_id: str = ""
     name: str
@@ -27,10 +29,16 @@ class Card(SQLModel, table=True):
     number: str = ""
     category: str = ""
     grade: str = ""
-    cost: Decimal = Field(sa_type=Money)
+    cost: Decimal = Field(sa_type=Money)  # for one piece
+    quantity: int = 1  # pieces bought
+    sold: int = 0  # pieces sold according to the reports, kept by the store
     shipping: Decimal | None = Field(default=None, sa_type=Money)  # None = the default from settings
     location: str = ""
-    status: str = "in stock"  # in stock, in lineup or sold
+    status: str = "in stock"  # in stock, in lineup or sold (no pieces left)
+
+    @property
+    def left(self) -> int:
+        return self.quantity - self.sold
 
     @property
     def description(self) -> str:
@@ -58,7 +66,8 @@ class Sale(SQLModel, table=True):
     sku: str = ""
     buyer: str = ""
     sold_at: str = ""
-    price: Decimal = Field(sa_type=Money)
+    price: Decimal = Field(sa_type=Money)  # for the whole line
+    quantity: int = 1
     order_total: Decimal = Field(sa_type=Money)
     fee: Decimal = Field(sa_type=Money)
     fee_estimated: bool = False
@@ -85,6 +94,7 @@ class LineupItem(SQLModel, table=True):
     card_id: int
     position: int
     start_price: Decimal = Field(sa_type=Money)
+    quantity: int = 1  # pieces to sell in this show, one at a time
 
 
 class LiveEvent(SQLModel, table=True):

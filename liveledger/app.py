@@ -42,7 +42,7 @@ def self_test(folder: Path) -> None:
     try:
         headers, rows = read_csv((DEMO / "inventory.csv").read_bytes())
         added, errors = store.import_cards(rows, guess_mapping(headers, CARD_FIELDS))
-        assert (added, errors) == (6, []), errors
+        assert (added, errors) == (7, []), errors
         lineups = Lineups(store)
         lineup = lineups.create("Self-test")
         lineups.add(lineup, [card.id for card in store.cards()])
@@ -59,6 +59,7 @@ def self_test(folder: Path) -> None:
         assert len([o for o in ledger.check().orders if o.result in TO_CHECK]) == 3
         from websockets.sync.client import connect
 
+        from .overlay.remote import Remote
         from .overlay.server import Overlay
 
         overlay = Overlay(store.overlay_css)
@@ -69,11 +70,20 @@ def self_test(folder: Path) -> None:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://{address}/", timeout=5) as page:
             assert b"LiveLedger overlay" in page.read()
         overlay.stop()
+        remote = Remote("code", lambda message, reply: reply({"done": True}))
+        remote.start(0)
+        address = f"127.0.0.1:{remote.port}"
+        with connect(f"ws://{address}/ws", origin=f"http://{address}", proxy=None) as client:
+            client.send(json.dumps({"token": "code"}))
+            assert json.loads(client.recv(timeout=5)) == {"state": {"live": False}}
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://{address}/", timeout=5) as page:
+            assert b"LiveLedger remote" in page.read()
+        remote.stop()
         window = MainWindow(store)
         window.show()
         QApplication.processEvents()
         assert window.report.totals["Profit"].text() == "€59.71", window.report.totals["Profit"].text()
-        assert window.report.totals["Sold from lineup"].text() == "3 of 6 cards"
+        assert window.report.totals["Sold from lineup"].text() == "3 of 16 items"
         assert lineups.state(lineup).revenue == 80
         window.close()
         demo = Store(folder / "demo")

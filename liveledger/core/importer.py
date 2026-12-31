@@ -19,6 +19,7 @@ REPORT_FIELDS: dict[str, tuple[str, ...]] = {
     "order_id": ("order id", "order number", "order numeric id", "order"),
     "line_id": ("ledger transaction id", "transaction id"),
     "sku": ("sku", "custom label"),
+    "quantity": ("quantity", "product quantity", "quantity sold", "qty"),
     "buyer": ("buyer name", "buyer username", "buyer", "username"),
     "sold_at": ("order placed at utc", "sold at", "order date", "placed at", "date"),
     "type": ("transaction type", "order status", "status", "type"),
@@ -35,8 +36,9 @@ REPORT_FIELDS: dict[str, tuple[str, ...]] = {
 REPORT_REQUIRED = ("title", "price")
 
 CARD_FIELDS: dict[str, tuple[str, ...]] = {
-    "name": ("name", "card name", "card", "title"),
-    "cost": ("cost", "cost basis", "purchase price", "paid"),
+    "name": ("name", "card name", "product name", "card", "product", "title"),
+    "cost": ("cost", "cost per item", "cost basis", "purchase price", "paid"),
+    "quantity": ("quantity", "qty", "pieces"),
     "item_id": ("item id", "id", "sku"),
     "set_name": ("set", "set name"),
     "number": ("number", "card number", "no"),
@@ -82,6 +84,7 @@ class ReportRow:
     buyer_total: Decimal | None = None
     fee: Decimal | None = None
     net: Decimal | None = None
+    quantity: int = 1
 
 
 @dataclass(frozen=True)
@@ -106,6 +109,7 @@ class CardRow:
     grade: str = ""
     shipping: Decimal | None = None
     location: str = ""
+    quantity: int = 1
 
 
 def parse_money(text: str) -> Decimal:
@@ -131,6 +135,15 @@ def parse_money(text: str) -> Decimal:
             value = f"{whole.replace(other, '') or '0'}.{decimals or '0'}"
     amount = Decimal(value)
     return -amount if negative else amount
+
+
+def whole(amount: Decimal | None) -> int:
+    """A number of pieces. Empty means one."""
+    if amount is None:
+        return 1
+    if amount < 1 or amount != int(amount):
+        raise ValueError("the quantity must be a whole number, 1 or more")
+    return int(amount)
 
 
 def read_csv(data: bytes) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
@@ -259,6 +272,7 @@ def parse_report(rows: list[tuple[int, dict[str, str]]], mapping: Mapping) -> tu
             kind=kind, title=text("title") or text("type"), price=price, order_id=text("order_id"), sku=text("sku"),
             buyer=text("buyer"), sold_at=text("sold_at"), shipping=money("shipping"), tax=money("tax"),
             buyer_total=money("buyer_total"), fee=None if fee is None else sign * abs(fee), net=net,
+            quantity=whole(money("quantity")) if kind == "sale" else 1,
         )
 
     return _parse(rows, mapping, REPORT_REQUIRED, build)
@@ -311,6 +325,6 @@ def parse_cards(rows: list[tuple[int, dict[str, str]]], mapping: Mapping) -> tup
         if cost < 0 or (shipping or ZERO) < 0:
             raise ValueError("amounts cannot be negative")
         texts = ("name", "item_id", "set_name", "number", "category", "grade", "location")
-        return CardRow(cost=cost, shipping=shipping, **{field: text(field) for field in texts})
+        return CardRow(cost=cost, shipping=shipping, quantity=whole(money("quantity")), **{field: text(field) for field in texts})
 
     return _parse(rows, mapping, CARD_REQUIRED, build)

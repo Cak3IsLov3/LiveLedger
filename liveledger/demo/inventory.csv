@@ -1,7 +1,8 @@
-Item ID,Name,Set,Number,Category,Grade,Cost,Shipping,Location
-LL-0001,Emberfox,Skyforge Base,12/102,Monster TCG,PSA 9,42.00,,Box A
-LL-0002,Emberfox,Skyforge Base,12/102,Monster TCG,PSA 8,25.00,,Box A
-LL-0003,Tidewhale Holo,Deep Current,44/150,Monster TCG,NM,6.50,,Box B
-LL-0004,Jon Example Rookie,Court Kings Demo 2024,87,Basketball,PSA 10,60.00,,Box C
-LL-0005,Sam Sample Refractor,Pitch Demo 2023,210,Football,Raw NM,11.00,,Box C
-LL-0006,Mossgolem,Skyforge Base,71/102,Monster TCG,LP,1.20,,Box B
+Item ID,Name,Set,Number,Category,Grade,Cost,Quantity,Shipping,Location
+LL-0001,Emberfox,Skyforge Base,12/102,Monster TCG,PSA 9,42.00,1,,Box A
+LL-0002,Emberfox,Skyforge Base,12/102,Monster TCG,PSA 8,25.00,1,,Box A
+LL-0003,Tidewhale Holo,Deep Current,44/150,Monster TCG,NM,6.50,1,,Box B
+LL-0004,Jon Example Rookie,Court Kings Demo 2024,87,Basketball,PSA 10,60.00,1,,Box C
+LL-0005,Sam Sample Refractor,Pitch Demo 2023,210,Football,Raw NM,11.00,1,,Box C
+LL-0006,Mossgolem,Skyforge Base,71/102,Monster TCG,LP,1.20,1,,Box B
+LL-0007,Skyforge Base Booster Pack,,,Sealed,Sealed,3.40,10,,Shelf

@@ -1,9 +1,11 @@
+from decimal import Decimal
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ..core.show import LiveState
+from ..core.show import LiveItem, LiveState
 from ..data.lineups import Lineups
 from .common import Table, button, confirm, read_amount, show_money, warn
 
@@ -16,6 +18,13 @@ def _big(widget: QWidget, points: int, bold: bool = False) -> QWidget:
     return widget
 
 
+def floor_question(item: LiveItem, price: Decimal, text: str) -> str | None:
+    """What to ask before a sale under the floor price. None when the price is fine."""
+    if item.floor is not None and price >= item.floor:
+        return None
+    return f"{text} is under the floor price of {item.title}. Save this sale?"
+
+
 class LiveTab(QWidget):
     """The running show. Every action is saved at once, so a crash loses nothing."""
 
@@ -25,6 +34,7 @@ class LiveTab(QWidget):
         super().__init__()
         self._lineups = lineups
         self._lineup_id: int | None = None
+        self._shown: tuple[int, int] | None = None  # item and pieces sold
         self.title = _big(QLabel(), 22, True)
         self.title.setWordWrap(True)
         self.title.setTextFormat(Qt.TextFormat.PlainText)
@@ -41,11 +51,11 @@ class LiveTab(QWidget):
         self.undo_button = self._action("Undo (F3)", lambda: self._do(self._lineups.undo), "F3")
         self.redo_button = self._action("Redo (F4)", lambda: self._do(self._lineups.redo), "F4")
         self.end_button = button("End show", self.end)
-        self.jump_button = button("Show selected card now", self.jump)
+        self.jump_button = button("Show selected item now", self.jump)
         self.totals = {name: _big(QLabel(), 14) for name in ("Profit", "Revenue", "Fees (estimate)", "Sold")}
         self.goal = QProgressBar()
         self.goal.setAccessibleName("Progress to the profit goal")
-        self.table = Table(["Card", "Start", "Floor", "Sold for", "Status"], "Cards in this show", sortable=False)
+        self.table = Table(["Item", "Start", "Floor", "Sold", "Sold for", "Status"], "Items in this show", sortable=False)
 
         actions = QHBoxLayout()
         actions.addWidget(self.price, 1)
@@ -91,6 +101,10 @@ class LiveTab(QWidget):
     def _show(self, state: LiveState | None) -> None:
         live = state is not None and not state.ended
         current = state.current if state else None
+        shown = (current.card_id, current.sold) if current else None
+        if shown != self._shown:  # also when the tablet did it: a price typed for one item is not for the next
+            self.price.clear()
+            self._shown = shown
         for widget in (self.price, self.sold_button, self.no_sale_button):
             widget.setEnabled(current is not None)
         self.undo_button.setEnabled(state is not None and state.can_undo)
@@ -115,16 +129,17 @@ class LiveTab(QWidget):
 
         if current:
             self.title.setText(current.title)
-            self.prices.setText(f"Floor {floor(current)}   Start {money(current.start_price)}")
+            self.prices.setText(f"Floor {floor(current)}   Start {money(current.start_price)}" + (
+                f"   Piece {current.sold + 1} of {current.quantity}" if current.quantity > 1 else ""))
         elif state.ended:
             self.title.setText("Show ended")
             self.prices.setText("Import the report for the real fees and profit.")
         else:
-            self.title.setText("All cards are done")
-            self.prices.setText("End the show, or select a card without a sale to show it again.")
+            self.title.setText("All items are done")
+            self.prices.setText("End the show, or select an item without a sale to show it again.")
         coming = [item.title for item in state.upcoming[:3]] if live else []
         self.upcoming.setText("Next: " + "\nThen: ".join(coming) if coming else "")
-        values = (money(state.profit), money(state.revenue), money(state.fees), f"{len(state.sold)} of {len(state.items)}")
+        values = (money(state.profit), money(state.revenue), money(state.fees), f"{state.sold} of {state.planned}")
         for label, value in zip(self.totals.values(), values):
             label.setText(value)
         self.goal.setVisible(state.goal > 0)
@@ -135,7 +150,7 @@ class LiveTab(QWidget):
         self.table.fill([
             (item.card_id, [
                 item.title, (money(item.start_price), item.start_price), floor(item),
-                money(item.price) if item.status == "sold" else "", "now" if item == current else item.status,
+                f"{item.sold} of {item.quantity}", money(item.price) if item.sold else "", "now" if item == current else item.status,
             ]) for item in state.items
         ])
 
@@ -162,9 +177,9 @@ class LiveTab(QWidget):
         except ValueError as error:
             warn(self, error)
             return
-        if current.floor is None or price < current.floor:
-            if not confirm(self, f"{self.price.text()} is under the floor price of {current.title}. Save this sale?"):
-                return
+        question = floor_question(current, price, self.price.text())
+        if question and not confirm(self, question):
+            return
         self._do(self._lineups.sell, current.card_id, price)
 
     def no_sale(self) -> None:
@@ -174,10 +189,10 @@ class LiveTab(QWidget):
     def jump(self) -> None:
         card_id = self.table.current_id()
         if card_id is None:
-            warn(self, "Select a card first")
+            warn(self, "Select an item first")
         else:
             self._do(self._lineups.select, card_id)
 
     def end(self) -> None:
-        if confirm(self, "End this show? Cards without a sale go back in stock."):
+        if confirm(self, "End this show? Items that are not sold go back in stock."):
             self._do(self._lineups.end)

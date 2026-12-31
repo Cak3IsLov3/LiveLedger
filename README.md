@@ -1,8 +1,8 @@
 # LiveLedger
 
-A local Windows app for people who sell trading cards on Whatnot. Whatnot knows what sold, but not what
+A local Windows app for people who sell trading cards and sealed products on Whatnot. Whatnot knows what sold, but not what
 it cost you. LiveLedger imports Whatnot's report, matches every sale to your inventory, and shows your
-true profit per card, per category and per show.
+true profit per item, per category and per show.
 
 ![LiveLedger with demo data: inventory with floor prices, a live show, matching a sale, and the profit reports](docs/liveledger.gif)
 
@@ -17,23 +17,25 @@ Not made by or connected to Whatnot. It never logs in to Whatnot and never autom
 
 ## What it does
 
-- **Inventory**: cards with cost, grade and location. CSV import with a reason for every skipped row, and CSV export.
+- **Inventory**: single cards, and products you have several of, with cost per piece, quantity and location. CSV import with a reason for every skipped row, and CSV export.
 - **Floor price**: the lowest item price that still gives your target margin after all fees.
-- **Lineup**: put cards in show order with start prices, and see which start under the floor.
-- **Live helper**: current card, floor price, sold price, running profit and goal. Undo and redo. Every action is saved at
+- **Lineup**: put items in show order with quantities and start prices, and see which start under the floor.
+- **Live helper**: current item, floor price, sold price, running profit and goal. Undo and redo. Every action is saved at
   once, so a crash loses nothing.
 - **Report import**: choose which column holds what. Reads `1,234.56` and `1.234,56`. Importing a file twice adds nothing.
 - **Matching**: your item ID in the SKU or title first, then the title, then a review list for you to decide.
-- **Show report**: revenue, fees, cost, profit per card and category, profit per hour, and how much of your lineup sold.
+- **Show report**: revenue, fees, cost, profit per item and category, profit per hour, and how much of your lineup sold.
 - **Shows compared**: profit, profit per hour and sell-through of all your shows side by side, with a warning while you have
   too few shows to draw conclusions.
 - **Fee check**: warns when the real fees no longer fit your fee profile, and shows the rate it sees.
 - **Payout check**: import Whatnot's ledger and see per order whether the booked amount is what you expected.
-- **OBS overlay**: shows the current card, the next cards and a goal bar in your stream.
+- **iPad or phone**: enter sold prices, no sale, undo and redo from a page in your home network.
+- **OBS overlay**: shows the current item, the next items and a goal bar in your stream.
 
 ## Use it
 
-1. Add your cards. Each gets an item ID such as `LL-0001`. Put it in the Whatnot listing's SKU or title.
+1. Add your items. Each gets an item ID such as `LL-0001`. For several of the same product, add it once with a quantity
+   and the cost of one piece. Put it in the Whatnot listing's SKU or title.
 2. In **Settings**, choose your fee profile and target margin.
 3. Optional: make a **Lineup** and start the show. In **Live**, type the sold price and press Enter. F2 is no sale, F3 undo
    and F4 redo. These keys work while LiveLedger is the active window.
@@ -44,6 +46,18 @@ Not made by or connected to Whatnot. It never logs in to Whatnot and never autom
 
 Import each show from one kind of report. The livestream report and the weekly orders report can write the same
 sale differently, and then it would count twice.
+
+### Control the show from an iPad or phone
+
+Turn on **Control the live show from an iPad or phone** in **Settings**, save, and scan the QR code with the device's camera, or open the address shown there and type the code.
+It must be on the same network as the PC, so not on a guest network. The PC stays on with LiveLedger open. If Windows asks,
+allow private networks. Keep the remote port at 80: on another port, Safari may insist on https and not connect. Set the device to stay awake, because a web page cannot do that here. Ending the show, jumping to
+another item, inventory and import stay on the PC.
+
+This is off by default. When it is on, other devices in your network can reach the page, but it shows and does nothing
+without the code. That page shows your floor price and profit, so do not show it or the code on stream. The
+connection is not encrypted: use it on your own network only. **New code** locks out every device. If the page stops
+connecting after your router gave the PC another address, restart LiveLedger and scan again.
 
 ### Overlay in OBS
 
@@ -65,12 +79,16 @@ automatically, so check it yourself first. Known gaps:
 
 - US volume tiers are not included: public sources disagree about them.
 - One order with several items is treated as separate orders, each with its own fixed fee.
-- Live fees are estimates. The report brings the real price and fee, and only the report marks a card as sold.
-- A line with a quantity above 1 is matched to one card.
+- Live fees are estimates. The report brings the real price and fee, and only the report marks an item as sold.
+- If the report has a quantity column, the price is read as the price of the whole line. Check this with your first report
+  that has a quantity above 1.
+- A listing that sells several pieces at once, such as "3 packs", counts as one piece unless the report says otherwise. Set
+  the number in **Import and review** (**Pieces**).
+- After a show, pieces sold live still count as in stock until you import its report.
 
 ## Your data
 
-Everything stays on your PC in `%LOCALAPPDATA%\LiveLedger`: `liveledger.db`, `fees.yaml`, `overlay.css` and `liveledger.log`. Before an
+Everything stays on your PC, except what you show on your own iPad or phone with the remote control. It is in `%LOCALAPPDATA%\LiveLedger`: `liveledger.db`, `fees.yaml`, `overlay.css` and `liveledger.log`. Before an
 update changes the database, a copy is saved next to it (`liveledger.db.bak-v…`).
 
 From a report it stores the order ID, title, SKU, amounts, time and buyer username. From a ledger it stores the order ID, date, type, amount and message, but not the message of a tip. It never
@@ -81,8 +99,9 @@ This is not tax advice.
 
 ## How it works
 
-- **Matching** goes from certain to uncertain: item ID, then title. A title match counts only if every number on the card
-  is in the title and no other card comes close, so a PSA 10 never becomes a PSA 9. The rest is for you to decide.
+- **Matching** goes from certain to uncertain: item ID, then title. A title match counts only if every number of the item
+  is in the title, words like box, pack and case are the same, and no other item comes close. So a PSA 10 never becomes a
+  PSA 9, and a box never becomes a pack. An item never gets more sales than you have pieces. The rest is for you to decide.
 - **Money** is `Decimal` everywhere and stored as text. The floor price is tested against every lower price near it.
 - **The live show** is a log of events that is only added to. The screen is rebuilt from the log, and undo is an event too.
 - **Fees** are data with a start date. The app compares them with the real fees after every import.

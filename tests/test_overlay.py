@@ -15,7 +15,7 @@ ITEMS = [LiveItem(n, f"Card {n}", D("41.17"), D("52.23"), D("63.31")) for n in r
 
 
 def state(current=0, goal="0", hours=None):
-    sold = LiveItem(9, "Sold card", D(10), D(1), D(1), "sold", D("77.77"), D("7.77"))  # profit 60.00
+    sold = LiveItem(9, "Sold card", D(10), D(1), D(1), "sold", D("77.77"), D("7.77"), sold=1)  # profit 60.00
     return LiveState([sold, *ITEMS], None if hours else ITEMS[current], D(goal), "EUR", hours, True, False)
 
 

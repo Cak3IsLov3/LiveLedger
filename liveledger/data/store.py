@@ -16,7 +16,7 @@ from ..core.fees import ZERO, Drift, FeeCheck, FeeProfile, check_drift, fees_on_
 from ..core.floor import floor_price
 from ..core.importer import CardRow, Mapping, ReportRow, RowError, parse_cards, parse_report
 from ..core.matching import CardRef, SaleRef, match_sales, rank
-from ..core.report import Line, ShowReport, build_report, is_sold
+from ..core.report import Line, ShowReport, build_report, units_sold
 from .migrations import migrate
 from .models import Card, LineupItem, Sale, Setting, Show
 
@@ -32,10 +32,13 @@ DEFAULTS = {
     "ledger_mapping": "{}",
     "overlay": "off",
     "overlay_port": "8765",
+    "remote": "off",
+    "remote_port": "80",  # Safari can try https first, and on another port it may not go back to http
+    "remote_token": "",  # made when the remote is turned on
 }
 EXPORT_COLUMNS = {
     "Item ID": "item_id", "Name": "name", "Set": "set_name", "Number": "number", "Category": "category",
-    "Grade": "grade", "Cost": "cost", "Shipping": "shipping", "Location": "location", "Status": "status",
+    "Grade": "grade", "Cost": "cost", "Quantity": "quantity", "Sold": "sold", "Shipping": "shipping", "Location": "location", "Status": "status",
 }
 
 
@@ -128,6 +131,8 @@ class Store:
         """Add a new card or update an existing one."""
         if not card.name.strip():
             raise ValueError("the name is empty")
+        if card.quantity < 1:
+            raise ValueError("the quantity must be 1 or more")
         with self._session() as db:
             if card.id is None:
                 self._add_card(db, card)
@@ -136,6 +141,13 @@ class Store:
                     raise ValueError("the item ID is empty")
                 if self._id_taken(db, card.item_id.strip(), card.id):
                     raise ValueError(f"item ID '{card.item_id}' already exists")
+                card.sold = db.get(Card, card.id).sold  # only the reports decide that
+                if card.quantity < card.sold:
+                    raise ValueError(f"{card.sold} of these are already sold, so the quantity cannot be lower")
+                if card.left == 0:
+                    card.status = "sold"
+                elif card.status == "sold":
+                    card.status = "in stock"
                 card = db.merge(card)
             db.commit()
             return card
@@ -143,9 +155,9 @@ class Store:
     def delete_card(self, card_id: int) -> None:
         with self._session() as db:
             if db.exec(select(Sale).where(Sale.card_id == card_id)).first():
-                raise ValueError("This card has sales. Unmatch those first, or its profit would disappear.")
+                raise ValueError("This item has sales. Unmatch those first, or its profit would disappear.")
             if db.exec(select(LineupItem).where(LineupItem.card_id == card_id)).first():
-                raise ValueError("This card is in a lineup. Remove it there, or delete the lineup, first.")
+                raise ValueError("This item is in a lineup. Remove it there, or delete the lineup, first.")
             db.delete(db.get(Card, card_id))
             db.commit()
 
@@ -207,7 +219,7 @@ class Store:
             sales = [self._sale(row, show.id, profile, default_shipping, tax_pct) for row in fresh]
             to_match = [sale for sale in sales if sale.kind == "sale"]
             cards = db.exec(select(Card)).all()
-            for sale, match in zip(to_match, match_sales([SaleRef(s.title, s.sku) for s in to_match], self._refs(cards))):
+            for sale, match in zip(to_match, match_sales([SaleRef(s.title, s.sku, s.quantity) for s in to_match], self._refs(cards))):
                 sale.card_id, sale.method, sale.score = match.card_id, match.method, match.score
             db.add_all(sales)
             db.flush()
@@ -234,12 +246,12 @@ class Store:
         return Sale(
             show_id=show_id, key=row.key, kind=row.kind, order_id=row.order_id, title=row.title, sku=row.sku,
             buyer=row.buyer, sold_at=row.sold_at, price=row.price, order_total=total, fee=fee,
-            fee_estimated=row.fee is None, net=row.net, method="none" if row.kind == "other" else "review",
+            fee_estimated=row.fee is None, net=row.net, quantity=row.quantity, method="none" if row.kind == "other" else "review",
         )
 
     @staticmethod
     def _refs(cards: Iterable[Card]) -> list[CardRef]:
-        return [CardRef(c.id, c.item_id, c.description, c.status == "sold") for c in cards]
+        return [CardRef(c.id, c.item_id, c.description, c.left) for c in cards]
 
     @staticmethod
     def _link_refunds(db: Session) -> None:
@@ -247,7 +259,7 @@ class Store:
         for refund in db.exec(select(Sale).where(Sale.kind == "refund", Sale.order_id != "")).all():
             originals = db.exec(select(Sale).where(Sale.kind == "sale", Sale.order_id == refund.order_id)).all()
             same = [s for s in originals if (s.title, s.sku) == (refund.title, refund.sku)] or originals
-            if len(same) == 1:
+            if len({(s.card_id, s.show_id) for s in same}) == 1:  # one sale, or equal pieces in one order
                 refund.card_id, refund.show_id, refund.method = same[0].card_id, same[0].show_id, same[0].method
                 db.add(refund)
         db.flush()
@@ -257,7 +269,8 @@ class Store:
         for card_id in card_ids - {None}:
             card = db.get(Card, card_id)
             lines = db.exec(select(Sale).where(Sale.card_id == card_id)).all()
-            if is_sold([(line.kind, line.price) for line in lines]):
+            card.sold = units_sold(lines)
+            if card.left <= 0:
                 card.status = "sold"
             elif card.status == "sold":
                 card.status = "in stock"
@@ -265,25 +278,28 @@ class Store:
         db.flush()
 
     def candidates(self, sale: Sale) -> list[tuple[Card, int]]:
-        """Every card that can still be sold, best title match first."""
+        """Every item that can still be sold, best title match first."""
         cards = [card for card in self.cards() if card.status != "sold"]
         by_id = {card.id: card for card in cards}
         return [(by_id[card_id], score) for card_id, score in rank(sale.title, self._refs(cards), len(cards))]
 
-    def assign(self, sale_id: int, card_id: int | None, method: str = "manual") -> None:
-        """Give a sale a card. No card with method 'none' = not in inventory, 'review' = decide later."""
+    def assign(self, sale_id: int, card_id: int | None, method: str = "manual", quantity: int | None = None) -> None:
+        """Give a sale an item. No item with method 'none' = not in inventory, 'review' = decide later.
+
+        The quantity is for a listing that sells several pieces at once. None keeps what the report says."""
         with self._session() as db:
             sale = db.get(Sale, sale_id)
             if sale.kind != "sale":
-                raise ValueError("Only sales get a card. A refund follows its sale.")
-            if card_id is not None and card_id != sale.card_id and db.get(Card, card_id).status == "sold":
-                raise ValueError("This card is already sold in another line")
+                raise ValueError("Only sales get an item. A refund follows its sale.")
             before = sale.card_id
             sale.card_id, sale.method, sale.score = card_id, method, 0
+            sale.quantity = quantity or sale.quantity
             db.add(sale)
             db.flush()
             self._link_refunds(db)
             self._refresh_cards(db, {before, card_id})
+            if card_id is not None and (card := db.get(Card, card_id)).left < 0:
+                raise ValueError(f"Not enough in stock: {card.item_id} would be sold {card.sold} times, and you had {card.quantity}")
             db.commit()
 
     def delete_show(self, show_id: int) -> None:
@@ -303,7 +319,7 @@ class Store:
         cards = {card.id: card for card in self.cards()}
         lines = [
             Line(s.kind, card.description if (card := cards.get(s.card_id)) else s.title, s.price, s.fee, s.net,
-                 s.card_id, card.category if card else "", card.cost if card else ZERO)
+                 s.card_id, card.category if card else "", card.cost if card else ZERO, s.quantity, s.order_id)
             for s in self.sales(show_id)
         ]
         hours = [show.hours for show in self.shows() if show_id in (None, show.id)]
@@ -314,17 +330,18 @@ class Store:
         return [(show, self.report(show.id)) for show in self.shows()]
 
     def sell_through(self, show_id: int) -> tuple[int, int] | None:
-        """Cards of the lineup that sold in this show, and cards in the lineup. None without a lineup."""
+        """Pieces of the lineup that sold in this show, and pieces in the lineup. None without a lineup."""
         with self._session() as db:
             show = db.get(Show, show_id)
             if show.lineup_id is None:
                 return None
-            planned = db.exec(select(LineupItem.card_id).where(LineupItem.lineup_id == show.lineup_id)).all()
-        lines: dict[int, list[tuple[str, Decimal]]] = {card_id: [] for card_id in planned}
+            items = db.exec(select(LineupItem).where(LineupItem.lineup_id == show.lineup_id)).all()
+        planned = {item.card_id: item.quantity for item in items}
+        lines: dict[int, list[Sale]] = {card_id: [] for card_id in planned}
         for sale in self.sales(show_id):
             if sale.card_id in lines:
-                lines[sale.card_id].append((sale.kind, sale.price))
-        return sum(is_sold(card_lines) for card_lines in lines.values()), len(planned)
+                lines[sale.card_id].append(sale)
+        return sum(min(units_sold(lines[card_id]), count) for card_id, count in planned.items()), sum(planned.values())
 
     def drift(self, show_id: int) -> Drift | None:
         """Real fees against the profile of that day. Estimated fees prove nothing, so they are left out."""

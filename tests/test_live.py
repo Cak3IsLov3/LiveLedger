@@ -149,7 +149,7 @@ def test_one_show_at_a_time(store, lineups):
     with pytest.raises(ValueError, match="Another show"):
         lineups.start(other)
     lineups.end(1)
-    with pytest.raises(ValueError, match="Add cards"):
+    with pytest.raises(ValueError, match="Add items"):
         lineups.start(other)
 
 

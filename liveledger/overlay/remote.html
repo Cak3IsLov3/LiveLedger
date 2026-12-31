@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>LiveLedger remote</title>
+<style>
+  :root { color-scheme: dark; font: 20px/1.35 system-ui, sans-serif; background: #16181c; color: #f2f3f5; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: max(16px, env(safe-area-inset-top)) 20px 20px; max-width: 1000px; margin-inline: auto; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 8px; overflow-wrap: anywhere; }
+  p { margin: 0 0 8px; }
+  #prices { font-size: 1.4rem; white-space: pre-wrap; }
+  #next { color: #b9bec7; }
+  form { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0; }
+  input, button { font: inherit; min-height: 72px; border-radius: 12px; border: 1px solid #565c67; padding: 0 18px; }
+  input { grid-column: 1 / -1; font-size: 2rem; width: 100%; background: #22252b; color: inherit; }
+  button { background: #333842; color: inherit; font-size: 1.2rem; touch-action: manipulation; }
+  button:active { background: #4a515e; }
+  #pair button { grid-column: 1 / -1; }
+  #sell { grid-column: 1 / -1; background: #17663a; border-color: #2f9159; font-weight: 700; font-size: 1.5rem; }
+  #sell:active { background: #0f4a29; }
+  button:disabled, input:disabled { opacity: .4; }
+  :focus-visible { outline: 3px solid #8cc8ff; outline-offset: 2px; }
+  #message { min-height: 1.4em; color: #ffb4a8; }
+  dl { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0 0 12px; }
+  dt { color: #b9bec7; font-size: .8rem; }
+  dd { margin: 0; font-size: 1.4rem; font-weight: 600; }
+  progress { appearance: none; width: 100%; height: 14px; border: 0; border-radius: 7px; overflow: hidden; background: #333842; }
+  progress::-webkit-progress-bar { background: #333842; }
+  progress::-webkit-progress-value { background: #2f9159; }
+</style>
+<body>
+<h1 id="title">Connecting</h1>
+<p id="prices"></p>
+<p id="next"></p>
+<form id="pair" hidden>
+  <input id="code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Code" aria-label="Code from Settings on the PC">
+  <button>Connect</button>
+</form>
+<form id="controls" hidden>
+  <input id="price" inputmode="decimal" autocomplete="off" placeholder="Sold price" aria-label="Sold price">
+  <button id="sell">Sold</button>
+  <button type="button" id="no_sale">No sale</button>
+  <button type="button" id="undo">Undo</button>
+  <button type="button" id="redo">Redo</button>
+</form>
+<p id="message" role="status"></p>
+<div id="totals" hidden>
+  <dl>
+    <div><dt>Profit (estimate)</dt><dd id="profit"></dd></div>
+    <div><dt>Revenue</dt><dd id="revenue"></dd></div>
+    <div><dt>Sold</dt><dd id="sold"></dd></div>
+  </dl>
+  <progress id="goal" max="100" aria-label="Progress to the profit goal"></progress>
+</div>
+<script>
+const el = id => document.getElementById(id);
+const given = new URLSearchParams(location.search).get("code");
+if (given) {
+  localStorage.setItem("code", given);
+  history.replaceState(null, "", "/");  // keeps the code out of the address bar
+}
+let token = localStorage.getItem("code");
+let socket, state = null, sent = null, retry;
+
+function text(id, value) { el(id).textContent = value; }
+
+function buttons() {
+  const ready = !!state?.live && !sent;
+  el("price").disabled = !state?.live || !state.item;  // stays on during a request, so the keyboard stays open
+  el("sell").disabled = el("no_sale").disabled = !ready || !state.item;
+  el("undo").disabled = !ready || !state.can_undo;
+  el("redo").disabled = !ready || !state.can_redo;
+}
+
+function show(next) {
+  if (state && next?.live && next.version !== state.version) { el("price").value = ""; text("message", ""); }
+  state = next;
+  el("pair").hidden = true;
+  const live = !!state?.live, item = live ? state.item : null;
+  el("controls").hidden = el("totals").hidden = !live;
+  text("title", item ? item.title : live ? "All items are done" : "No show running");
+  text("prices", item ? `Floor ${item.floor}   Start ${item.start}${item.piece ? `   Piece ${item.piece}` : ""}`
+    : live ? "End the show on the PC." : "Start a show on the PC.");
+  text("next", live && state.next.length ? "Next: " + state.next.join(", then ") : "");
+  if (live) {
+    for (const id of ["profit", "revenue", "sold"]) text(id, state[id]);
+    el("goal").hidden = state.goal === null;
+    el("goal").value = state.goal ?? 0;
+  }
+  buttons();
+}
+
+function offline(title, help, askCode = false) {
+  state = sent = null;
+  el("pair").hidden = !askCode;
+  el("controls").hidden = el("totals").hidden = true;
+  text("title", title); text("prices", help); text("next", ""); text("message", "");
+}
+
+function send(message) {
+  if (sent || !state?.live || socket.readyState !== WebSocket.OPEN) return;
+  sent = message;
+  text("message", "");
+  buttons();
+  socket.send(JSON.stringify(message));
+}
+
+function answer(result) {
+  const asked = sent;
+  sent = null;
+  buttons();
+  if (result.error) text("message", result.error);
+  if (result.confirm && confirm(result.confirm)) send({...asked, confirmed: true});
+}
+
+function connect() {
+  clearTimeout(retry);
+  if (!token) return offline("Enter the code", "It is next to the QR code in LiveLedger on the PC, under Settings.", true);
+  const mine = socket = new WebSocket(`ws://${location.host}/ws`);
+  mine.onopen = () => mine.send(JSON.stringify({token}));
+  mine.onmessage = event => {
+    if (mine !== socket) return;
+    const data = JSON.parse(event.data);
+    if (data.state) show(data.state);
+    if (data.answer) answer(data.answer);
+  };
+  mine.onclose = event => {
+    if (mine !== socket) return;
+    if (event.code === 1008) {
+      localStorage.removeItem("code");
+      token = null;
+      return offline("Code not valid", "Type the code next to the QR code in LiveLedger on the PC, under Settings.", true);
+    }
+    offline("Not connected", "Is LiveLedger open on the PC, and is this device on the same network? Trying again.");
+    retry = setTimeout(connect, 1500);
+  };
+}
+
+el("pair").onsubmit = event => {
+  event.preventDefault();
+  token = el("code").value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!token) return;
+  localStorage.setItem("code", token);
+  el("code").value = "";
+  connect();
+};
+el("controls").onsubmit = event => {
+  event.preventDefault();
+  send({action: "sell", price: el("price").value, version: state?.version});
+};
+for (const action of ["no_sale", "undo", "redo"]) el(action).onclick = () => send({action, version: state?.version});
+// A tablet that was locked can hold a dead connection without knowing it.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && token) { const old = socket; connect(); old?.close(); }
+});
+connect();
+</script>
+</body>
+</html>

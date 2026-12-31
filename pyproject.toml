@@ -9,6 +9,7 @@ dependencies = [
     "PySide6-Essentials>=6.8",
     "PyYAML>=6",
     "rapidfuzz>=3.9",
+    "segno>=1.6",
     "sqlmodel>=0.0.22",
     "uvicorn>=0.35",
     "websockets>=15",
